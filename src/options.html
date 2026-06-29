@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Agent Tab Bridge Options</title>
+    <link rel="stylesheet" href="options.css">
+  </head>
+  <body>
+    <main>
+      <h1>Agent Tab Bridge Options</h1>
+
+      <label>
+        Local bridge URL
+        <input id="bridge-url" type="url" spellcheck="false">
+      </label>
+
+      <label>
+        Allowed URL patterns
+        <textarea id="allowlist" rows="8" spellcheck="false"></textarea>
+      </label>
+
+      <p id="status" role="status"></p>
+      <button id="save" type="button">Save</button>
+    </main>
+
+    <script src="options.js"></script>
+  </body>
+</html>
+

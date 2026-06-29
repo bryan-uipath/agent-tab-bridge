@@ -1,0 +1,13 @@
+{
+  "name": "agent-tab-bridge",
+  "version": "0.1.0",
+  "private": false,
+  "description": "A local-first Chromium extension for explicitly bridging one browser tab to local agent tooling.",
+  "type": "commonjs",
+  "scripts": {
+    "bridge": "node bridge/server.js",
+    "check": "node --check bridge/server.js && node --check bridge/client.js && node --check src/background.js && node --check src/keepalive.js && node --check src/popup.js && node --check src/options.js"
+  },
+  "license": "MIT"
+}
+

@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Agent Tab Bridge",
+  "description": "Explicitly bridge an allowed browser tab to local agent tooling.",
+  "version": "0.1.0",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://alpha.uipath.com/*",
+    "https://*.uipath.co/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "action": {
+    "default_title": "Agent Tab Bridge",
+    "default_popup": "src/popup.html"
+  },
+  "options_page": "src/options.html"
+}
+
