@@ -13,7 +13,8 @@
     "http://127.0.0.1/*",
     "http://localhost/*",
     "https://alpha.uipath.com/*",
-    "https://*.uipath.co/*"
+    "https://*.uipath.co/*",
+    "https://*.uipath-dev.com/*"
   ],
   "background": {
     "service_worker": "src/background.js"

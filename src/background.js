@@ -1,6 +1,6 @@
 const DEFAULT_SETTINGS = {
   bridgeUrl: "http://127.0.0.1:3107",
-  allowlist: ["https://alpha.uipath.com/*", "https://*.uipath.co/*"],
+  allowlist: ["https://alpha.uipath.com/*", "https://*.uipath.co/*", "https://*.uipath-dev.com/*"],
 };
 
 const enabledTabs = new Map();

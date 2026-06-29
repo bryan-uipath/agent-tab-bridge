@@ -43,7 +43,7 @@ MV3 service workers die when idle, so polling can't run on a `setInterval` in th
 
 - Disabled by default; enablement is per active tab via the popup.
 - `bridgeUrl` is validated in `saveSettings` to be `http://127.0.0.1:` or `http://localhost:` only.
-- URL allowlist (default `https://alpha.uipath.com/*`, `https://*.uipath.co/*`) is enforced by `isUrlAllowed`/`globMatches` before a tab can be enabled. Patterns are glob-style (`*` → `.*`), anchored start-to-end.
+- URL allowlist (default `https://alpha.uipath.com/*`, `https://*.uipath.co/*`, `https://*.uipath-dev.com/*`) is enforced by `isUrlAllowed`/`globMatches` before a tab can be enabled. Patterns are glob-style (`*` → `.*`), anchored start-to-end.
 - These constants live in two spots that must agree: `host_permissions` in `manifest.json` and `DEFAULT_SETTINGS` in `src/background.js`. Settings persist in `chrome.storage.local` (`bridgeUrl`, `allowlist`, `clientId`).
 
 ## HTTP API (bridge/server.js)

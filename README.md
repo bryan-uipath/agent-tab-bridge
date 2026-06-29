@@ -12,6 +12,7 @@ It is designed for workflows where a user is already authenticated in their norm
 - The default allowlist is:
   - `https://alpha.uipath.com/*`
   - `https://*.uipath.co/*`
+  - `https://*.uipath-dev.com/*`
 - The bridge URL must be localhost: `http://127.0.0.1:<port>` or `http://localhost:<port>`.
 - Commands and results stay on the local machine unless you explicitly forward them elsewhere.
 
