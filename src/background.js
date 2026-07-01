@@ -1,31 +1,45 @@
-const DEFAULT_SETTINGS = {
+const DEFAULT_CONFIG = {
   bridgeUrl: "http://127.0.0.1:3107",
   allowlist: ["https://alpha.uipath.com/*", "https://*.uipath.co/*", "https://*.uipath-dev.com/*"],
+  token: "",
 };
 
 const enabledTabs = new Map();
 let lastPollByTab = new Map();
+let configPromise = null;
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const stored = await chrome.storage.local.get(["bridgeUrl", "allowlist", "clientId"]);
-  const updates = {};
-
-  if (!stored.bridgeUrl) {
-    updates.bridgeUrl = DEFAULT_SETTINGS.bridgeUrl;
-  }
-
-  if (!Array.isArray(stored.allowlist)) {
-    updates.allowlist = DEFAULT_SETTINGS.allowlist;
-  }
+  const stored = await chrome.storage.local.get(["clientId"]);
 
   if (!stored.clientId) {
-    updates.clientId = crypto.randomUUID();
-  }
-
-  if (Object.keys(updates).length > 0) {
-    await chrome.storage.local.set(updates);
+    await chrome.storage.local.set({ clientId: crypto.randomUUID() });
   }
 });
+
+// config.json (gitignored) is the single source of truth, shared with the
+// bridge server. It is bundled into the unpacked extension and read at runtime;
+// config.example.json is the committed fallback.
+function loadConfig() {
+  if (!configPromise) {
+    configPromise = (async () => {
+      for (const name of ["config.json", "config.example.json"]) {
+        try {
+          const response = await fetch(chrome.runtime.getURL(name));
+
+          if (response.ok) {
+            return { ...DEFAULT_CONFIG, ...(await response.json()) };
+          }
+        } catch {
+          // Try the next candidate.
+        }
+      }
+
+      return { ...DEFAULT_CONFIG };
+    })();
+  }
+
+  return configPromise;
+}
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "agent-tab-bridge-keepalive") {
@@ -60,11 +74,25 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status !== "loading" || !enabledTabs.has(tabId)) {
+  if (!changeInfo.status || !enabledTabs.has(tabId)) {
     return;
   }
 
-  await disableTab(tabId, tab?.windowId);
+  const settings = await getSettings();
+
+  if (!isUrlAllowed(tab?.url ?? "", settings.allowlist)) {
+    await disableTab(tabId, tab?.windowId);
+    return;
+  }
+
+  // A full document load wipes the injected keepalive, so re-inject it once the
+  // navigation completes. This keeps the bridge enabled across reloads and
+  // navigations that stay within the allowlist.
+  if (changeInfo.status === "complete") {
+    await chrome.scripting
+      .executeScript({ target: { tabId }, files: ["src/keepalive.js"] })
+      .catch(() => undefined);
+  }
 });
 
 async function handleRuntimeMessage(message, sender) {
@@ -88,11 +116,6 @@ async function handleRuntimeMessage(message, sender) {
   if (message?.type === "getSettings") {
     const settings = await getSettings();
     return { ok: true, settings };
-  }
-
-  if (message?.type === "saveSettings") {
-    await saveSettings(message.settings);
-    return { ok: true, settings: await getSettings() };
   }
 
   return { ok: false, error: { message: "Unknown message type." } };
@@ -185,7 +208,7 @@ async function pollBridge(tabId) {
 
   const response = await fetch(`${trimSlash(settings.bridgeUrl)}/api/next`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...authHeaders(settings.token) },
     body: JSON.stringify(body),
   });
 
@@ -269,13 +292,18 @@ async function postBridgeResult(result) {
 
   await fetch(`${trimSlash(settings.bridgeUrl)}/api/result`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...authHeaders(settings.token) },
     body: JSON.stringify(result),
   });
 }
 
+function authHeaders(token) {
+  return token ? { authorization: `Bearer ${token}` } : {};
+}
+
 async function getSettings() {
-  const stored = await chrome.storage.local.get(["bridgeUrl", "allowlist", "clientId"]);
+  const config = await loadConfig();
+  const stored = await chrome.storage.local.get(["clientId"]);
   const clientId = stored.clientId || crypto.randomUUID();
 
   if (!stored.clientId) {
@@ -283,43 +311,68 @@ async function getSettings() {
   }
 
   return {
-    bridgeUrl: stored.bridgeUrl || DEFAULT_SETTINGS.bridgeUrl,
-    allowlist: Array.isArray(stored.allowlist) ? stored.allowlist : DEFAULT_SETTINGS.allowlist,
+    bridgeUrl: config.bridgeUrl,
+    allowlist: Array.isArray(config.allowlist) ? config.allowlist : DEFAULT_CONFIG.allowlist,
+    token: config.token || "",
     clientId,
   };
 }
 
-async function saveSettings(settings) {
-  const bridgeUrl = String(settings?.bridgeUrl ?? "").trim();
-  const allowlist = String(settings?.allowlistText ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  if (!bridgeUrl.startsWith("http://127.0.0.1:") && !bridgeUrl.startsWith("http://localhost:")) {
-    throw new Error("Bridge URL must be a localhost HTTP URL.");
-  }
-
-  if (allowlist.length === 0) {
-    throw new Error("Allowlist must contain at least one URL pattern.");
-  }
-
-  await chrome.storage.local.set({ bridgeUrl, allowlist });
-}
-
 function isUrlAllowed(url, allowlist) {
-  if (!url.startsWith("http://") && !url.startsWith("https://")) {
+  let parsed;
+
+  try {
+    parsed = new URL(url);
+  } catch {
     return false;
   }
 
-  return allowlist.some((pattern) => globMatches(pattern, url));
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+
+  return allowlist.some((pattern) => matchesPattern(pattern, parsed));
 }
 
-function globMatches(pattern, value) {
-  const escaped = pattern
-    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*");
-  return new RegExp(`^${escaped}$`).test(value);
+// Chrome-style match patterns: scheme://host/path. Scheme and path use `*` as a
+// wildcard, but the host is matched structurally (against the parsed hostname
+// only) so a crafted path like `/.uipath.co/` can't spoof an allowed host.
+function matchesPattern(pattern, parsed) {
+  const match = /^(\*|https?):\/\/([^/]+)(\/.*)?$/.exec(pattern);
+
+  if (!match) {
+    return false;
+  }
+
+  const [, scheme, hostPattern, pathPattern = "/*"] = match;
+
+  if (scheme !== "*" && `${scheme}:` !== parsed.protocol) {
+    return false;
+  }
+
+  if (!matchesHost(hostPattern, parsed.hostname)) {
+    return false;
+  }
+
+  return globToRegExp(pathPattern).test(parsed.pathname + parsed.search);
+}
+
+function matchesHost(hostPattern, hostname) {
+  if (hostPattern === "*") {
+    return true;
+  }
+
+  if (hostPattern.startsWith("*.")) {
+    const base = hostPattern.slice(2);
+    return hostname === base || hostname.endsWith(`.${base}`);
+  }
+
+  return hostname === hostPattern;
+}
+
+function globToRegExp(glob) {
+  const escaped = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  return new RegExp(`^${escaped}$`);
 }
 
 async function setBadge(tabId, text, color) {

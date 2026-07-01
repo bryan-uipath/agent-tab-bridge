@@ -5,8 +5,10 @@
   "description": "A local-first Chromium extension for explicitly bridging one browser tab to local agent tooling.",
   "type": "commonjs",
   "scripts": {
+    "setup": "node scripts/setup.js",
     "bridge": "node bridge/server.js",
-    "check": "node --check bridge/server.js && node --check bridge/client.js && node --check src/background.js && node --check src/keepalive.js && node --check src/popup.js && node --check src/options.js"
+    "sync-manifest": "node scripts/sync-manifest.js",
+    "check": "node --check bridge/server.js && node --check bridge/client.js && node --check bridge/config.js && node --check src/background.js && node --check src/keepalive.js && node --check src/popup.js && node --check src/options.js && node --check scripts/setup.js && node --check scripts/sync-manifest.js"
   },
   "license": "MIT"
 }

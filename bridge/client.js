@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 
-const baseUrl = process.env.AGENT_TAB_BRIDGE_URL || "http://127.0.0.1:3107";
+const { loadConfig } = require("./config");
+
+const config = loadConfig();
+const baseUrl = process.env.AGENT_TAB_BRIDGE_URL || config.bridgeUrl;
+const token = process.env.AGENT_TAB_BRIDGE_TOKEN || config.token || "";
 const [type, ...rest] = process.argv.slice(2);
 
 main().catch((error) => {
@@ -41,7 +45,9 @@ async function waitForResult(id) {
   const started = Date.now();
 
   while (Date.now() - started < 30000) {
-    const response = await fetch(`${trimSlash(baseUrl)}/api/result/${encodeURIComponent(id)}`);
+    const response = await fetch(`${trimSlash(baseUrl)}/api/result/${encodeURIComponent(id)}`, {
+      headers: authHeaders(),
+    });
 
     if (response.status === 200) {
       return response.json();
@@ -56,7 +62,7 @@ async function waitForResult(id) {
 async function postJson(path, payload) {
   const response = await fetch(`${trimSlash(baseUrl)}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...authHeaders() },
     body: JSON.stringify(payload),
   });
 
@@ -67,6 +73,10 @@ async function postJson(path, payload) {
   }
 
   return json;
+}
+
+function authHeaders() {
+  return token ? { authorization: `Bearer ${token}` } : {};
 }
 
 function trimSlash(value) {

@@ -6,3 +6,6 @@ dist/
 coverage/
 .env
 
+# Local runtime config (may hold an auth token). Copy config.example.json to config.json.
+config.json
+

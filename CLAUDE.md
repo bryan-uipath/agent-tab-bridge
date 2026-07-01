@@ -9,8 +9,10 @@ A local-first Chromium (Manifest V3) extension plus a local Node HTTP bridge tha
 ## Commands
 
 ```bash
-npm run bridge   # start the local bridge server (node bridge/server.js) on http://127.0.0.1:3107
-npm run check    # syntax-check all JS via `node --check` (this repo's only "test"/lint)
+npm run setup          # create config.json from config.example.json (first-time)
+npm run bridge         # start the local bridge server on the configured host/port
+npm run sync-manifest  # regenerate manifest.json host_permissions from config allowlist
+npm run check          # syntax-check all JS via `node --check` (this repo's only "test"/lint)
 ```
 
 There is no build step, bundler, test framework, or linter. `npm run check` is the full verification suite — run it after editing any `.js` file. Load the extension via `chrome://extensions` → Developer mode → Load unpacked → select this repo folder.
@@ -26,10 +28,12 @@ The system is a **polling relay**, not a socket connection. Three actors communi
 Command lifecycle: client/HTTP enqueues → background polls and dequeues (`commands.shift()`) → executes in tab → posts result keyed by command `id` → client retrieves by `id`. The command `id` is the correlation key end to end.
 
 ### Keepalive drives polling
-MV3 service workers die when idle, so polling can't run on a `setInterval` in the worker. Instead `src/keepalive.js` is injected into the enabled tab (via `executeScript`) and posts a `tick` message every 1s over a long-lived `runtime.connect` port named `agent-tab-bridge-keepalive`. Each tick wakes the worker, which calls `pollBridge` (throttled to once per 750ms per tab). Disabling the tab or navigating it tears this down. This is why only an *open, enabled* tab can be bridged — close it and polling stops.
+MV3 service workers die when idle, so polling can't run on a `setInterval` in the worker. Instead `src/keepalive.js` is injected into the enabled tab (via `executeScript`) and posts a `tick` message every 1s over a long-lived `runtime.connect` port named `agent-tab-bridge-keepalive`. Each tick wakes the worker, which calls `pollBridge` (throttled to once per 750ms per tab). This is why only an *open, enabled* tab can be bridged — close it and polling stops.
+
+A full document load wipes the injected keepalive, so `chrome.tabs.onUpdated` re-injects it on `status === "complete"` to keep polling alive across reloads. (Same-document SPA navigations via `pushState` don't reload the document, so the keepalive survives them untouched.)
 
 ### Single-tab invariant
-`enableTab` disables any other enabled tab first — at most one tab is bridged at a time. `chrome.tabs.onUpdated` (status `loading`) auto-disables on navigation, and `onRemoved` cleans up. Disabling posts a `tab-disabled` result back to the bridge.
+`enableTab` disables any other enabled tab first — at most one tab is bridged at a time. `chrome.tabs.onUpdated` auto-disables a tab **only when it navigates off the allowlist** (otherwise it re-injects the keepalive, see above), and `onRemoved` cleans up. Disabling posts a `tab-disabled` result back to the bridge.
 
 ### Command types (keep these three in sync)
 `eval`, `snapshot`, `screenshot`, `ping` are validated/handled in **three** places — adding or changing one means editing all:
@@ -39,24 +43,32 @@ MV3 service workers die when idle, so polling can't run on a `setInterval` in th
 
 `eval` runs in the `MAIN` world by default (`world: "ISOLATED"` opt-in). User code is run via `(0, eval)(source)` inside `runUserCode`, and results are serialized: `Element`s become summaries, functions become source strings, everything else goes through `JSON.parse(JSON.stringify(...))`. Non-serializable values are stringified — eval results must be serializable.
 
+## Configuration (single source of truth)
+
+`config.json` (gitignored; `config.example.json` is the committed template) is read by **both** the Node side and the extension. `bridge/config.js` loads it via `fs` for `server.js`/`client.js`; the service worker loads it via `fetch(chrome.runtime.getURL("config.json"))` in `loadConfig()`. Both fall back to `config.example.json`, then baked-in defaults. Fields: `host`, `port`, `bridgeUrl`, `allowlist`, `allowedOrigins`, `token`.
+
+**The one thing config.json can't drive:** MV3 reads `manifest.json` `host_permissions` statically at load time. `npm run sync-manifest` (`scripts/sync-manifest.js`) regenerates it from `allowlist` + the localhost entries. Run it after changing the allowlist, then reload the extension. `host_permissions` must stay a superset of the runtime allowlist.
+
+The options page (`src/options.js`/`.html`) is **read-only** — it displays the loaded config; there is no `saveSettings`. Only `clientId` lives in `chrome.storage.local` (generated per install).
+
 ## Safety Model (do not weaken without explicit instruction)
 
 - Disabled by default; enablement is per active tab via the popup.
-- `bridgeUrl` is validated in `saveSettings` to be `http://127.0.0.1:` or `http://localhost:` only.
-- URL allowlist (default `https://alpha.uipath.com/*`, `https://*.uipath.co/*`, `https://*.uipath-dev.com/*`) is enforced by `isUrlAllowed`/`globMatches` before a tab can be enabled. Patterns are glob-style (`*` → `.*`), anchored start-to-end.
-- These constants live in two spots that must agree: `host_permissions` in `manifest.json` and `DEFAULT_SETTINGS` in `src/background.js`. Settings persist in `chrome.storage.local` (`bridgeUrl`, `allowlist`, `clientId`).
+- URL allowlist is enforced by `isUrlAllowed`/`matchesPattern` before a tab can be enabled and on every navigation. Patterns are Chrome-style match patterns (`scheme://host/path`): the **host is matched structurally** against the parsed hostname (`*.` = that domain or any subdomain), while scheme/path use `*` wildcards. This deliberately prevents a crafted path (e.g. `/.uipath.co/`) from spoofing an allowed host — don't revert to matching `*` against the whole URL string.
+- **CORS:** `setCorsHeaders` reflects `Access-Control-Allow-Origin` only when the request `Origin` matches a `config.allowedOrigins` pattern via `matchesOrigin` (structural host match, empty by default → no cross-origin browser access). Never reintroduce `*`.
+- **Auth:** if `config.token` (or `AGENT_TAB_BRIDGE_TOKEN`) is set, `isAuthorized` requires `Authorization: Bearer <token>` on every endpoint except `/health`, compared with `crypto.timingSafeEqual`. The extension and CLI send it automatically (`authHeaders`). Empty token = unauthenticated mode (server warns on startup).
 
 ## HTTP API (bridge/server.js)
 
-- `GET /health` — queue/result counts
+- `GET /health` — queue/result counts (the only unauthenticated endpoint)
 - `POST /api/command` — enqueue a command (used by client + external callers)
 - `POST /api/next` — background dequeues next command; also registers the caller in `clients`
 - `POST /api/result` / `GET /api/results` / `GET /api/result/:id` — write/read results
 - `GET /api/clients` — last-seen bridge clients
 
-Config via env: `AGENT_TAB_BRIDGE_HOST`, `AGENT_TAB_BRIDGE_PORT` (server); `AGENT_TAB_BRIDGE_URL` (client).
+Env overrides (otherwise from config): `AGENT_TAB_BRIDGE_HOST`, `AGENT_TAB_BRIDGE_PORT`, `AGENT_TAB_BRIDGE_TOKEN` (server); `AGENT_TAB_BRIDGE_URL`, `AGENT_TAB_BRIDGE_TOKEN` (client).
 
 ## Conventions
 
-- CommonJS Node (`require`), no dependencies — Node built-ins only (`node:http`, `node:crypto`).
+- CommonJS Node (`require`), no dependencies — Node built-ins only (`node:http`, `node:crypto`, `node:fs`, `node:path`).
 - Results follow a `{ ok: true, value }` / `{ ok: false, error: { name, message, stack } }` shape throughout; preserve it.

@@ -10,18 +10,28 @@
     <main>
       <h1>Agent Tab Bridge Options</h1>
 
+      <p class="note">
+        Settings come from <code>config.json</code> (the single source of truth
+        shared with the local bridge). Edit that file and reload the extension to
+        change them.
+      </p>
+
       <label>
         Local bridge URL
-        <input id="bridge-url" type="url" spellcheck="false">
+        <input id="bridge-url" type="url" spellcheck="false" readonly>
       </label>
 
       <label>
         Allowed URL patterns
-        <textarea id="allowlist" rows="8" spellcheck="false"></textarea>
+        <textarea id="allowlist" rows="8" spellcheck="false" readonly></textarea>
+      </label>
+
+      <label>
+        Bridge authentication
+        <input id="auth" type="text" spellcheck="false" readonly>
       </label>
 
       <p id="status" role="status"></p>
-      <button id="save" type="button">Save</button>
     </main>
 
     <script src="options.js"></script>

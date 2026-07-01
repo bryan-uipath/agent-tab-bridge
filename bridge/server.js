@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 
 const http = require("node:http");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, timingSafeEqual } = require("node:crypto");
+const { loadConfig } = require("./config");
 
-const host = process.env.AGENT_TAB_BRIDGE_HOST || "127.0.0.1";
-const port = Number(process.env.AGENT_TAB_BRIDGE_PORT || 3107);
+const config = loadConfig();
+const host = process.env.AGENT_TAB_BRIDGE_HOST || config.host;
+const port = Number(process.env.AGENT_TAB_BRIDGE_PORT || config.port);
+const allowedOrigins = Array.isArray(config.allowedOrigins) ? config.allowedOrigins : [];
+const authToken = process.env.AGENT_TAB_BRIDGE_TOKEN || config.token || "";
 
 const commands = [];
 const results = new Map();
@@ -12,7 +16,7 @@ const clients = new Map();
 
 const server = http.createServer(async (request, response) => {
   try {
-    setCorsHeaders(response);
+    setCorsHeaders(request, response);
 
     if (request.method === "OPTIONS") {
       response.writeHead(204);
@@ -21,6 +25,11 @@ const server = http.createServer(async (request, response) => {
     }
 
     const url = new URL(request.url, `http://${request.headers.host}`);
+
+    if (url.pathname !== "/health" && !isAuthorized(request)) {
+      sendJson(response, 401, { ok: false, error: { message: "Unauthorized." } });
+      return;
+    }
 
     if (request.method === "GET" && url.pathname === "/health") {
       sendJson(response, 200, { ok: true, commands: commands.length, results: results.size });
@@ -86,7 +95,24 @@ const server = http.createServer(async (request, response) => {
 
 server.listen(port, host, () => {
   console.log(`Agent Tab Bridge listening at http://${host}:${port}`);
+
+  if (!authToken) {
+    console.warn("Warning: no token set in config.json. The bridge accepts commands without authentication.");
+  }
 });
+
+function isAuthorized(request) {
+  if (!authToken) {
+    return true;
+  }
+
+  const header = request.headers.authorization || "";
+  const provided = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
+  const expected = Buffer.from(authToken);
+  const actual = Buffer.from(provided);
+
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
 
 function queueCommand(command) {
   if (!command || typeof command !== "object") {
@@ -140,9 +166,45 @@ function sendJson(response, status, payload) {
   response.end(JSON.stringify(payload, null, 2));
 }
 
-function setCorsHeaders(response) {
-  response.setHeader("access-control-allow-origin", "*");
+function setCorsHeaders(request, response) {
+  const origin = request.headers.origin;
+
+  if (origin && allowedOrigins.some((pattern) => matchesOrigin(pattern, origin))) {
+    response.setHeader("access-control-allow-origin", origin);
+    response.setHeader("vary", "origin");
+  }
+
   response.setHeader("access-control-allow-methods", "GET,POST,OPTIONS");
   response.setHeader("access-control-allow-headers", "content-type");
+}
+
+// Match an Origin header (scheme://host[:port], no path) against an allowlist
+// pattern. The host is matched structurally so `*` can't cross a `.` boundary
+// and reach an attacker-controlled parent domain.
+function matchesOrigin(pattern, origin) {
+  const patternMatch = /^(\*|https?):\/\/(.+)$/.exec(pattern);
+  const originMatch = /^(https?):\/\/(.+)$/.exec(origin);
+
+  if (!patternMatch || !originMatch) {
+    return false;
+  }
+
+  const [, patternScheme, patternHost] = patternMatch;
+  const [, originScheme, originHost] = originMatch;
+
+  if (patternScheme !== "*" && patternScheme !== originScheme) {
+    return false;
+  }
+
+  if (patternHost === "*") {
+    return true;
+  }
+
+  if (patternHost.startsWith("*.")) {
+    const base = patternHost.slice(2);
+    return originHost === base || originHost.endsWith(`.${base}`);
+  }
+
+  return originHost === patternHost;
 }
 
