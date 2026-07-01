@@ -1,6 +1,7 @@
 const stateEl = document.querySelector("#state");
 const tabEl = document.querySelector("#tab");
 const messageEl = document.querySelector("#message");
+const tabsEl = document.querySelector("#tabs");
 const toggleButton = document.querySelector("#toggle");
 const optionsButton = document.querySelector("#options");
 
@@ -52,6 +53,35 @@ function render(status) {
     : "This URL is not in the allowlist.";
   toggleButton.disabled = !status.allowed;
   toggleButton.textContent = status.enabled ? "Disable for this tab" : "Enable for this tab";
+
+  renderEnabledTabs(status);
+}
+
+function renderEnabledTabs(status) {
+  const tabs = status.enabledTabs ?? [];
+  tabsEl.replaceChildren();
+
+  if (tabs.length === 0) {
+    return;
+  }
+
+  const heading = document.createElement("li");
+  heading.className = "tabs-heading";
+  heading.textContent = `${tabs.length} tab${tabs.length === 1 ? "" : "s"} bridged`;
+  tabsEl.appendChild(heading);
+
+  for (const tab of tabs) {
+    const item = document.createElement("li");
+    item.textContent = tab.title || tab.url || `Tab ${tab.id}`;
+    item.title = tab.url;
+
+    if (tab.active) {
+      item.classList.add("active");
+      item.textContent += "  (this tab)";
+    }
+
+    tabsEl.appendChild(item);
+  }
 }
 
 function renderError(error) {

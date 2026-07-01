@@ -14,6 +14,10 @@ const commands = [];
 const results = new Map();
 const clients = new Map();
 
+// A tab is considered live if it has polled within this window. Polling runs
+// roughly once per second, so a tab that closes or is disabled ages out fast.
+const CLIENT_TTL_MS = 6000;
+
 const server = http.createServer(async (request, response) => {
   try {
     setCorsHeaders(request, response);
@@ -37,7 +41,7 @@ const server = http.createServer(async (request, response) => {
     }
 
     if (request.method === "GET" && url.pathname === "/api/clients") {
-      sendJson(response, 200, { ok: true, clients: [...clients.values()] });
+      sendJson(response, 200, { ok: true, clients: activeClients() });
       return;
     }
 
@@ -51,7 +55,7 @@ const server = http.createServer(async (request, response) => {
     if (request.method === "POST" && url.pathname === "/api/next") {
       const client = await readJson(request);
       rememberClient(client);
-      sendJson(response, 200, { ok: true, command: commands.shift() || null });
+      sendJson(response, 200, { ok: true, command: takeCommandFor(client.tabId) });
       return;
     }
 
@@ -59,6 +63,11 @@ const server = http.createServer(async (request, response) => {
       const result = await readJson(request);
       const id = result.id || randomUUID();
       results.set(id, { ...result, id, receivedAt: new Date().toISOString() });
+
+      if (result.type === "tab-disabled" && typeof result.tabId === "number") {
+        clients.delete(result.tabId);
+      }
+
       sendJson(response, 202, { ok: true, id });
       return;
     }
@@ -127,11 +136,16 @@ function queueCommand(command) {
     throw new Error("Eval command requires a code string.");
   }
 
+  if (command.tabId != null && typeof command.tabId !== "number") {
+    throw new Error("Command tabId must be a number.");
+  }
+
   const queued = {
     id: command.id || randomUUID(),
     type: command.type,
     code: command.code,
     world: command.world === "ISOLATED" ? "ISOLATED" : "MAIN",
+    tabId: command.tabId ?? null,
     createdAt: new Date().toISOString(),
   };
 
@@ -139,15 +153,37 @@ function queueCommand(command) {
   return queued;
 }
 
+// Return the next command for a polling tab: the first one targeted at this tab
+// or left untargeted. Scanning (not just shifting the head) prevents a command
+// aimed at one tab from blocking commands for the others.
+function takeCommandFor(tabId) {
+  const index = commands.findIndex((command) => command.tabId == null || command.tabId === tabId);
+  return index === -1 ? null : commands.splice(index, 1)[0];
+}
+
+// Keyed by tabId so every enabled tab is tracked separately (the extension
+// shares one clientId across tabs). Stale entries are pruned on read.
 function rememberClient(client) {
-  if (!client?.clientId) {
+  if (typeof client?.tabId !== "number") {
     return;
   }
 
-  clients.set(client.clientId, {
+  clients.set(client.tabId, {
     ...client,
     lastSeenAt: new Date().toISOString(),
   });
+}
+
+function activeClients() {
+  const now = Date.now();
+
+  for (const [tabId, client] of clients) {
+    if (now - Date.parse(client.lastSeenAt) > CLIENT_TTL_MS) {
+      clients.delete(tabId);
+    }
+  }
+
+  return [...clients.values()];
 }
 
 async function readJson(request) {

@@ -1,6 +1,14 @@
 const DEFAULT_CONFIG = {
   bridgeUrl: "http://127.0.0.1:3107",
-  allowlist: ["https://alpha.uipath.com/*", "https://*.uipath.co/*", "https://*.uipath-dev.com/*"],
+  allowlist: [
+    "https://alpha.uipath.com/*",
+    "https://*.uipath.co/*",
+    "https://*.uipath-dev.com/*",
+    "https://*.atlassian.net/*",
+    "https://*.atlassian.com/*",
+    "https://github.com/*",
+    "https://*.github.com/*",
+  ],
   token: "",
 };
 
@@ -68,9 +76,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => {
-  enabledTabs.delete(tabId);
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  if (!enabledTabs.delete(tabId)) {
+    return;
+  }
+
   lastPollByTab.delete(tabId);
+  await updateBadge();
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -135,6 +147,7 @@ async function getTabStatus(tab) {
   const settings = await getSettings();
   const allowed = isUrlAllowed(tab.url ?? "", settings.allowlist);
   const enabled = enabledTabs.has(tab.id);
+  const enabledList = await listEnabledTabs();
 
   return {
     ok: true,
@@ -145,9 +158,26 @@ async function getTabStatus(tab) {
     },
     allowed,
     enabled,
+    enabledCount: enabledList.length,
+    enabledTabs: enabledList.map((entry) => ({ ...entry, active: entry.id === tab.id })),
     bridgeUrl: settings.bridgeUrl,
     allowlist: settings.allowlist,
   };
+}
+
+async function listEnabledTabs() {
+  const entries = await Promise.all(
+    [...enabledTabs.keys()].map(async (id) => {
+      try {
+        const tab = await chrome.tabs.get(id);
+        return { id, url: tab.url ?? "", title: tab.title ?? "" };
+      } catch {
+        return { id, url: "", title: "" };
+      }
+    })
+  );
+
+  return entries;
 }
 
 async function enableTab(tab) {
@@ -157,24 +187,19 @@ async function enableTab(tab) {
     throw new Error("This tab URL is not in the Agent Tab Bridge allowlist.");
   }
 
-  for (const [enabledTabId, enabledTab] of enabledTabs.entries()) {
-    if (enabledTabId !== tab.id) {
-      await disableTab(enabledTabId, enabledTab.windowId);
-    }
-  }
-
   enabledTabs.set(tab.id, { windowId: tab.windowId, startedAt: Date.now() });
   await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     files: ["src/keepalive.js"],
   });
-  await setBadge(tab.id, "ON", "#137333");
+  await updateBadge();
 }
 
 async function disableTab(tabId, windowId) {
   enabledTabs.delete(tabId);
   lastPollByTab.delete(tabId);
-  await setBadge(tabId, "", "#5f6368");
+  await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => undefined);
+  await updateBadge();
 
   if (typeof windowId === "number") {
     await postBridgeResult({
@@ -375,9 +400,16 @@ function globToRegExp(glob) {
   return new RegExp(`^${escaped}$`);
 }
 
-async function setBadge(tabId, text, color) {
-  await chrome.action.setBadgeText({ tabId, text });
-  await chrome.action.setBadgeBackgroundColor({ tabId, color });
+// Show the bridged-tab count as a badge on each enabled tab only. Tabs that
+// aren't enabled are never given a badge, so they stay blank.
+async function updateBadge() {
+  const ids = [...enabledTabs.keys()];
+  const text = ids.length ? String(ids.length) : "";
+
+  await chrome.action.setBadgeBackgroundColor({ color: "#137333" });
+  await Promise.all(
+    ids.map((id) => chrome.action.setBadgeText({ tabId: id, text }).catch(() => undefined))
+  );
 }
 
 function trimSlash(value) {
