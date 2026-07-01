@@ -13,6 +13,10 @@ It is designed for workflows where a user is already authenticated in their norm
   - `https://alpha.uipath.com/*`
   - `https://*.uipath.co/*`
   - `https://*.uipath-dev.com/*`
+  - `https://*.atlassian.net/*`
+  - `https://*.atlassian.com/*`
+  - `https://github.com/*`
+  - `https://*.github.com/*`
 - The bridge URL must be localhost: `http://127.0.0.1:<port>` or `http://localhost:<port>`.
 - The bridge serves CORS headers only to origins you list in `allowedOrigins` (empty by default), so arbitrary websites cannot queue commands.
 - Set a `token` in `config.json` to require `Authorization: Bearer <token>` on every bridge request except `/health`. With no token, the bridge runs unauthenticated and warns on startup.
@@ -73,6 +77,17 @@ Screenshots return a PNG data URL:
 ```bash
 node bridge/client.js screenshot
 ```
+
+### Multiple tabs
+
+You can enable more than one tab; the toolbar badge shows how many are bridged and the popup lists them. Commands run in a single tab, so when several are enabled, name one with `--tab <id>`:
+
+```bash
+node bridge/client.js tabs                    # list enabled tabs and their ids
+node bridge/client.js --tab 433920089 snapshot
+```
+
+With exactly one tab enabled the commands above work without `--tab`. With more than one and no `--tab`, the CLI stops and lists the tabs.
 
 ## HTTP API
 

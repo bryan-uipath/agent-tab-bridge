@@ -14,7 +14,11 @@
     "http://localhost/*",
     "https://alpha.uipath.com/*",
     "https://*.uipath.co/*",
-    "https://*.uipath-dev.com/*"
+    "https://*.uipath-dev.com/*",
+    "https://*.atlassian.net/*",
+    "https://*.atlassian.com/*",
+    "https://github.com/*",
+    "https://*.github.com/*"
   ],
   "background": {
     "service_worker": "src/background.js"

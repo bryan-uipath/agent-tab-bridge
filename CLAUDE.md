@@ -25,15 +25,17 @@ The system is a **polling relay**, not a socket connection. Three actors communi
 2. **`src/background.js`** — the extension service worker. It *polls* `POST /api/next` for queued commands, executes them in the enabled tab via `chrome.scripting.executeScript`, and posts outcomes to `POST /api/result`.
 3. **`bridge/client.js`** — CLI that `POST /api/command` then long-polls `GET /api/result/:id` (30s timeout, 500ms interval).
 
-Command lifecycle: client/HTTP enqueues → background polls and dequeues (`commands.shift()`) → executes in tab → posts result keyed by command `id` → client retrieves by `id`. The command `id` is the correlation key end to end.
+Command lifecycle: client/HTTP enqueues → background polls and dequeues (`takeCommandFor`) → executes in tab → posts result keyed by command `id` → client retrieves by `id`. The command `id` is the correlation key end to end.
 
 ### Keepalive drives polling
 MV3 service workers die when idle, so polling can't run on a `setInterval` in the worker. Instead `src/keepalive.js` is injected into the enabled tab (via `executeScript`) and posts a `tick` message every 1s over a long-lived `runtime.connect` port named `agent-tab-bridge-keepalive`. Each tick wakes the worker, which calls `pollBridge` (throttled to once per 750ms per tab). This is why only an *open, enabled* tab can be bridged — close it and polling stops.
 
 A full document load wipes the injected keepalive, so `chrome.tabs.onUpdated` re-injects it on `status === "complete"` to keep polling alive across reloads. (Same-document SPA navigations via `pushState` don't reload the document, so the keepalive survives them untouched.)
 
-### Single-tab invariant
-`enableTab` disables any other enabled tab first — at most one tab is bridged at a time. `chrome.tabs.onUpdated` auto-disables a tab **only when it navigates off the allowlist** (otherwise it re-injects the keepalive, see above), and `onRemoved` cleans up. Disabling posts a `tab-disabled` result back to the bridge.
+### Multiple tabs & command routing
+Several tabs can be bridged at once; each injects its own keepalive and polls with its own `tabId`. `chrome.tabs.onUpdated` auto-disables a tab **only when it navigates off the allowlist** (otherwise it re-injects the keepalive, see above), and `onRemoved` cleans up. Disabling posts a `tab-disabled` result back to the bridge, which drops that tab from `clients`.
+
+Because multiple tabs poll the same queue, a command carries an optional target `tabId`. `takeCommandFor(tabId)` hands a polling tab the first command **targeted at it or left untargeted** — it scans rather than shifting the head, so a command for one tab can't block another's. `bridge/client.js` resolves the target before enqueuing: explicit `--tab <id>`, else the sole live tab, else it errors and lists them (`node client.js tabs`). Untargeted commands (e.g. raw `curl`) go to whichever tab polls first. The server tracks live tabs in `clients` keyed by `tabId` (not `clientId` — the extension shares one `clientId` across tabs), pruned after `CLIENT_TTL_MS`. Each enabled tab shows a badge with the bridged-tab count (non-enabled tabs show none); the popup lists them.
 
 ### Command types (keep these three in sync)
 `eval`, `snapshot`, `screenshot`, `ping` are validated/handled in **three** places — adding or changing one means editing all:

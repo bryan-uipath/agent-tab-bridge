@@ -5,7 +5,7 @@ description: Inspect or run JavaScript in the user's already-authenticated brows
 
 # Agent Tab Bridge
 
-A local Chromium extension + Node bridge that lets you inspect or run JavaScript in **one** browser tab the user has explicitly opted in. The user is already logged in in their normal profile, so this reaches authenticated internal apps you otherwise can't. Access is opt-in per tab and off by default — you cannot enable a tab yourself; the user does that from the extension popup.
+A local Chromium extension + Node bridge that lets you inspect or run JavaScript in browser tabs the user has explicitly opted in. The user is already logged in in their normal profile, so this reaches authenticated internal apps you otherwise can't. Access is opt-in per tab and off by default — you cannot enable a tab yourself; the user does that from the extension popup. One or several tabs can be enabled at once.
 
 Repo (config + CLI live here): `/Users/bryan.phelps/code/agent-tab-bridge`
 Default bridge URL: `http://127.0.0.1:3107`
@@ -20,8 +20,8 @@ curl -sS http://127.0.0.1:3107/api/clients     # any tab enabled? (look at clien
 ```
 
 - `/health` fails to connect → the bridge isn't running. Tell the user to run `npm run bridge` in the repo. Do not start it yourself unless asked.
-- `/health` ok but `clients` is empty (or `lastSeenAt` is stale, more than a few seconds old) → no live tab. Ask the user to open an allowlisted page and click **Enable for this tab** in the extension popup.
-- A client with a recent `lastSeenAt` → you're good; its `url`/`title` tell you what tab you're bridged to.
+- `/health` ok but `clients` is empty → no live tab. Ask the user to open an allowlisted page and click **Enable for this tab** in the extension popup.
+- One or more clients → you're good. Each entry's `tabId`/`url`/`title` is one bridged tab. If more than one is enabled you must pick which tab a command runs in (see Step 3).
 
 ## Step 2 — Auth (only if a token is configured)
 
@@ -45,6 +45,15 @@ node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js screenshot
 node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js eval "document.title"
 ```
 
+If more than one tab is enabled, list them and target one by id (with a single enabled tab, `--tab` is optional):
+
+```bash
+node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js tabs           # id, title, url
+node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js --tab <id> snapshot
+```
+
+Over HTTP, add `"tabId": <id>` to the command body to target a tab; omit it to let any enabled tab pick it up.
+
 Or over HTTP (enqueue, then poll for the result by id):
 
 ```bash
@@ -67,6 +76,6 @@ curl -sS "http://127.0.0.1:3107/api/result/$ID"
 ## Guardrails
 
 - **Read-first.** Prefer `snapshot`/`eval` reads. Treat anything that mutates page state or submits forms as an outward action — confirm with the user first.
-- **One tab only.** Enabling a tab disables any other; you're always acting on the single tab in `clients`. Re-check `/api/clients` if unsure which page that is.
+- **Know which tab.** Several tabs may be enabled. With one, commands target it automatically; with more than one, always pass `--tab <id>` (or a `tabId` in the HTTP body) so you act on the tab you mean. Re-check `/api/clients` if unsure.
 - **Navigation.** The bridge stays enabled across reloads/navigations only while the URL stays in the allowlist; leaving it auto-disables. If commands suddenly 404/time out, re-check availability (Step 1) — the tab may have navigated off-allowlist or closed.
 - **Don't exfiltrate.** Page contents may be sensitive/authenticated. Use them to answer the task; don't send them anywhere external.
