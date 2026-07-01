@@ -1,0 +1,72 @@
+---
+name: agent-tab-bridge
+description: Inspect or run JavaScript in the user's already-authenticated browser tab via the local Agent Tab Bridge. Use when a task needs to read live page state, the DOM, selected text, a screenshot, or evaluate JS in a real logged-in session (e.g. an internal app the agent can't reach with its own credentials) — but ONLY after confirming the bridge is running and a tab is enabled. Triggers: "what's on my screen", "read my open tab", "check the page I have open", "run this in my browser", "screenshot my tab".
+---
+
+# Agent Tab Bridge
+
+A local Chromium extension + Node bridge that lets you inspect or run JavaScript in **one** browser tab the user has explicitly opted in. The user is already logged in in their normal profile, so this reaches authenticated internal apps you otherwise can't. Access is opt-in per tab and off by default — you cannot enable a tab yourself; the user does that from the extension popup.
+
+Repo (config + CLI live here): `/Users/bryan.phelps/code/agent-tab-bridge`
+Default bridge URL: `http://127.0.0.1:3107`
+
+## Step 1 — Check availability before anything else
+
+Never assume the bridge is up or a tab is connected. Probe first:
+
+```bash
+curl -sS http://127.0.0.1:3107/health          # bridge process alive?
+curl -sS http://127.0.0.1:3107/api/clients     # any tab enabled? (look at clients[].url/title)
+```
+
+- `/health` fails to connect → the bridge isn't running. Tell the user to run `npm run bridge` in the repo. Do not start it yourself unless asked.
+- `/health` ok but `clients` is empty (or `lastSeenAt` is stale, more than a few seconds old) → no live tab. Ask the user to open an allowlisted page and click **Enable for this tab** in the extension popup.
+- A client with a recent `lastSeenAt` → you're good; its `url`/`title` tell you what tab you're bridged to.
+
+## Step 2 — Auth (only if a token is configured)
+
+If `config.json` in the repo has a non-empty `token`, every request except `/health` needs it:
+
+```bash
+TOKEN=$(node -e "process.stdout.write(require('/Users/bryan.phelps/code/agent-tab-bridge/config.json').token||'')")
+# then add:  -H "authorization: Bearer $TOKEN"
+```
+
+An unauthenticated request against a token-protected bridge returns `401`. If you see that, load the token as above.
+
+## Step 3 — Send commands
+
+Easiest via the CLI (runs from anywhere; reads config.json for URL + token):
+
+```bash
+node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js ping
+node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js snapshot
+node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js screenshot
+node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js eval "document.title"
+```
+
+Or over HTTP (enqueue, then poll for the result by id):
+
+```bash
+ID=$(curl -sS http://127.0.0.1:3107/api/command -H 'content-type: application/json' \
+  -d '{"type":"eval","code":"document.title"}' | node -e "process.stdin.on('data',d=>process.stdout.write(JSON.parse(d).command.id))")
+curl -sS "http://127.0.0.1:3107/api/result/$ID"
+```
+
+### Command types
+
+| Type | Returns |
+| --- | --- |
+| `ping` | `{ pong: true, url, title }` — confirms the enabled tab |
+| `snapshot` | url, title, readyState, selected text, visible text (truncated), active element summary |
+| `screenshot` | `{ dataUrl }` — a PNG data URL of the visible tab |
+| `eval` | The evaluated JS result (see serialization below) |
+
+`eval` runs in the page's `MAIN` world by default; pass `"world":"ISOLATED"` to run in the extension's isolated world. Results must be serializable: DOM `Element`s come back as summaries (tag/id/class/text), functions as their source, everything else via `JSON.parse(JSON.stringify(...))`. Return a plain object, not a DOM node.
+
+## Guardrails
+
+- **Read-first.** Prefer `snapshot`/`eval` reads. Treat anything that mutates page state or submits forms as an outward action — confirm with the user first.
+- **One tab only.** Enabling a tab disables any other; you're always acting on the single tab in `clients`. Re-check `/api/clients` if unsure which page that is.
+- **Navigation.** The bridge stays enabled across reloads/navigations only while the URL stays in the allowlist; leaving it auto-disables. If commands suddenly 404/time out, re-check availability (Step 1) — the tab may have navigated off-allowlist or closed.
+- **Don't exfiltrate.** Page contents may be sensitive/authenticated. Use them to answer the task; don't send them anywhere external.
