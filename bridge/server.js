@@ -1,8 +1,14 @@
 #!/usr/bin/env node
 
 const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
 const { randomUUID, timingSafeEqual } = require("node:crypto");
 const { loadConfig } = require("./config");
+
+// Local files that override production assets are served from here (see the
+// extension's declarativeNetRequest redirect rules).
+const overridesDir = path.join(__dirname, "..", "overrides");
 
 const config = loadConfig();
 const host = process.env.AGENT_TAB_BRIDGE_HOST || config.host;
@@ -30,13 +36,23 @@ const server = http.createServer(async (request, response) => {
 
     const url = new URL(request.url, `http://${request.headers.host}`);
 
-    if (url.pathname !== "/health" && !isAuthorized(request)) {
+    // /health and /override/ are unauthenticated: the override files are loaded
+    // by the page as subresources (a redirected <script>), which can't carry the
+    // bearer token.
+    const isPublic = url.pathname === "/health" || url.pathname.startsWith("/override/");
+
+    if (!isPublic && !isAuthorized(request)) {
       sendJson(response, 401, { ok: false, error: { message: "Unauthorized." } });
       return;
     }
 
     if (request.method === "GET" && url.pathname === "/health") {
       sendJson(response, 200, { ok: true, commands: commands.length, results: results.size });
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname.startsWith("/override/")) {
+      serveOverride(url.pathname.slice("/override/".length), response);
       return;
     }
 
@@ -202,6 +218,41 @@ async function readJson(request) {
 function sendJson(response, status, payload) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(payload, null, 2));
+}
+
+// Serve a local override file. The path is resolved inside overridesDir and
+// rejected if it escapes (path traversal). ACAO is `*` here because these are
+// the user's own dev files loaded cross-origin by the page; no bridge data is
+// exposed. `no-store` so edits are picked up on the next reload.
+function serveOverride(relativePath, response) {
+  const resolved = path.resolve(overridesDir, decodeURIComponent(relativePath));
+
+  if (resolved !== overridesDir && !resolved.startsWith(overridesDir + path.sep)) {
+    sendJson(response, 403, { ok: false, error: { message: "Forbidden." } });
+    return;
+  }
+
+  fs.readFile(resolved, (error, data) => {
+    if (error) {
+      sendJson(response, 404, { ok: false, error: { message: "Override not found." } });
+      return;
+    }
+
+    response.writeHead(200, {
+      "content-type": overrideContentType(resolved),
+      "access-control-allow-origin": "*",
+      "cache-control": "no-store",
+    });
+    response.end(data);
+  });
+}
+
+function overrideContentType(file) {
+  if (file.endsWith(".js") || file.endsWith(".mjs")) return "application/javascript; charset=utf-8";
+  if (file.endsWith(".css")) return "text/css; charset=utf-8";
+  if (file.endsWith(".json") || file.endsWith(".map")) return "application/json; charset=utf-8";
+  if (file.endsWith(".html")) return "text/html; charset=utf-8";
+  return "application/octet-stream";
 }
 
 function setCorsHeaders(request, response) {

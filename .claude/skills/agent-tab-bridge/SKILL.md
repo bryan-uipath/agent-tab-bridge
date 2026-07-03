@@ -69,9 +69,16 @@ curl -sS "http://127.0.0.1:3107/api/result/$ID"
 | `ping` | `{ pong: true, url, title }` — confirms the enabled tab |
 | `snapshot` | url, title, readyState, selected text, visible text (truncated), active element summary |
 | `screenshot` | `{ dataUrl }` — a PNG data URL of the visible tab |
+| `storage` | local/sessionStorage keys + lengths, with any JWTs in the values decoded; `"includeValues": true` (CLI `--values`) adds raw values |
 | `eval` | The evaluated JS result (see serialization below) |
 
-`eval` runs in the page's `MAIN` world by default; pass `"world":"ISOLATED"` to run in the extension's isolated world. Results must be serializable: DOM `Element`s come back as summaries (tag/id/class/text), functions as their source, everything else via `JSON.parse(JSON.stringify(...))`. Return a plain object, not a DOM node.
+`eval` runs in the page's `MAIN` world by default; pass `"world":"ISOLATED"` to run in the extension's isolated world. If the page's CSP forbids `unsafe-eval`, the command automatically retries via the debugger API (CDP), which bypasses page CSP — expect a transient "is debugging this browser" infobar; `"backend":"cdp"` (CLI `--cdp`) forces that path, and CDP results must be JSON-serializable. On the default path, results must be serializable: DOM `Element`s come back as summaries (tag/id/class/text), functions as their source, everything else via `JSON.parse(JSON.stringify(...))`. Return a plain object, not a DOM node.
+
+For token/auth debugging, prefer `storage` over hand-rolled `eval` — it is CSP-proof (function injection, no eval) and already decodes JWTs.
+
+## Script overrides (prototype a code change in prod)
+
+To test a local code change against a real, authenticated page, map a production script to a local file: write the file into `/Users/bryan.phelps/code/agent-tab-bridge/overrides/`, add `{ "match": "<urlFilter>", "file": "<name>" }` to `config.json`'s `overrides`, then ask the user to reload the extension, enable the tab, and reload the page. The extension redirects the request to the bridge and strips CSP on that tab. This **injects code into a live prod session and relaxes CSP** — only do it when the user has asked you to prototype, confirm before enabling, and clear the `overrides` list when done.
 
 ## Guardrails
 

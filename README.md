@@ -39,6 +39,7 @@ npm run sync-manifest  # regenerate manifest.json host_permissions from the allo
 | `allowlist` | extension | URL patterns a tab must match to be enabled |
 | `allowedOrigins` | bridge | Origins allowed to make cross-origin (browser) requests |
 | `token` | bridge, extension, CLI | Shared bearer token; empty disables auth |
+| `overrides` | extension, bridge | Map production asset URLs to local files (see Script overrides) |
 
 `manifest.json` `host_permissions` cannot be read from `config.json` at runtime (MV3 reads it statically at load), so `npm run sync-manifest` regenerates it from the allowlist. Run it after changing the allowlist, then reload the unpacked extension.
 
@@ -58,6 +59,17 @@ npm run bridge
 ```
 
 The bridge listens on `http://127.0.0.1:3107` by default.
+
+### Menu bar app (macOS)
+
+Instead of starting the bridge from a terminal, build the menu bar app once and run it:
+
+```bash
+npm run menubar            # builds menubar/AgentTabBridge.app
+open menubar/AgentTabBridge.app
+```
+
+The menu bar item shows whether the bridge is running and how many tabs are bridged, lists those tabs, starts/stops the bridge, and has a **Launch at login** toggle. It manages `bridge/server.js` as a child process (logs to `~/Library/Logs/AgentTabBridge.log`) and won't spawn a second server if one is already running. Rebuild with `npm run menubar` after pulling changes; the repo and `node` paths are baked in at build time. Enabling *Launch at login* the first time may need approval in System Settings → General → Login Items.
 
 ## Use It
 
@@ -111,7 +123,28 @@ curl -sS http://127.0.0.1:3107/api/results
 - `ping`: confirms the enabled tab is connected.
 - `snapshot`: returns URL, title, ready state, selected text, visible text, and active element summary.
 - `screenshot`: returns a visible-tab PNG data URL.
-- `eval`: executes JavaScript in the enabled tab. The default execution world is `MAIN`; pass `world: "ISOLATED"` to run in the extension isolated world.
+- `storage`: dumps localStorage/sessionStorage keys with lengths and decodes any JWTs found in the values. Pass `includeValues: true` (CLI: `--values`) to include raw values (truncated to 4000 chars). Works on CSP-restricted pages because it injects a function, not an eval'd string.
+- `eval`: executes JavaScript in the enabled tab. The default execution world is `MAIN`; pass `world: "ISOLATED"` to run in the extension isolated world. On pages whose CSP forbids `unsafe-eval` (both worlds fail with an `EvalError`), the command automatically retries through the debugger API (CDP `Runtime.evaluate`), which is exempt from page CSP; pass `backend: "cdp"` (CLI: `--cdp`) to force that path. Chrome shows an "is debugging this browser" infobar for the duration of a CDP eval.
 
-Eval results must be serializable. DOM elements are summarized instead of returned directly.
+Eval results must be serializable. On the default path DOM elements are summarized instead of returned directly; on the CDP path results must be JSON-serializable (DOM nodes/functions are rejected by the protocol).
+
+## Script overrides (prototype in prod)
+
+Swap a production script for a local file so you can prototype changes against a real, authenticated environment. The extension redirects the matching request (via `declarativeNetRequest`) to the bridge, which serves your file from `overrides/`.
+
+1. Put your file in `overrides/` (e.g. `overrides/flow-remoteEntry.js`).
+2. Add a mapping to `config.json` and reload the extension:
+
+   ```json
+   "overrides": [
+     { "match": "remoteEntry.js", "file": "flow-remoteEntry.js" }
+   ]
+   ```
+
+3. Enable the target tab from the popup, then reload the page. The popup warns while overrides are active.
+
+- `match` is a `declarativeNetRequest` `urlFilter` (substring / `*`) tested against the request URL. The matched host must be in `manifest.json` `host_permissions` — add it to the allowlist and run `npm run sync-manifest` if it isn't (e.g. a CDN host).
+- Overrides are scoped to enabled tabs and **strip the page's `content-security-policy`** on those tabs, because a strict `script-src` would otherwise block the localhost script. This is a real, temporary security relaxation — keep overrides empty when you're not prototyping.
+- Files are served with `Cache-Control: no-store`, so edits apply on the next reload. No page reload happens automatically.
+- No SRI on UiPath bundles today, so swapped scripts aren't rejected by integrity checks (verified against captured traffic).
 

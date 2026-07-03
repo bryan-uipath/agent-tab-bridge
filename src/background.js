@@ -10,6 +10,7 @@ const DEFAULT_CONFIG = {
     "https://*.github.com/*",
   ],
   token: "",
+  overrides: [],
 };
 
 const enabledTabs = new Map();
@@ -83,7 +84,12 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
   lastPollByTab.delete(tabId);
   await updateBadge();
+  await refreshOverrideRules();
 });
+
+// On service-worker startup, enabledTabs is empty, so clear any dynamic rules
+// left over from a previous life to avoid stale overrides.
+refreshOverrideRules().catch(() => undefined);
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (!changeInfo.status || !enabledTabs.has(tabId)) {
@@ -148,6 +154,7 @@ async function getTabStatus(tab) {
   const allowed = isUrlAllowed(tab.url ?? "", settings.allowlist);
   const enabled = enabledTabs.has(tab.id);
   const enabledList = await listEnabledTabs();
+  const overrideCount = (settings.overrides || []).filter((entry) => entry?.match && entry?.file).length;
 
   return {
     ok: true,
@@ -160,6 +167,10 @@ async function getTabStatus(tab) {
     enabled,
     enabledCount: enabledList.length,
     enabledTabs: enabledList.map((entry) => ({ ...entry, active: entry.id === tab.id })),
+    // Overrides are active for a tab only while it's enabled (rules are scoped
+    // to enabled tabs and strip CSP), so flag it for the popup warning.
+    overrideCount,
+    overridesActive: enabled && overrideCount > 0,
     bridgeUrl: settings.bridgeUrl,
     allowlist: settings.allowlist,
   };
@@ -193,6 +204,7 @@ async function enableTab(tab) {
     files: ["src/keepalive.js"],
   });
   await updateBadge();
+  await refreshOverrideRules();
 }
 
 async function disableTab(tabId, windowId) {
@@ -200,6 +212,7 @@ async function disableTab(tabId, windowId) {
   lastPollByTab.delete(tabId);
   await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => undefined);
   await updateBadge();
+  await refreshOverrideRules();
 
   if (typeof windowId === "number") {
     await postBridgeResult({
@@ -403,6 +416,7 @@ async function getSettings() {
     bridgeUrl: config.bridgeUrl,
     allowlist: Array.isArray(config.allowlist) ? config.allowlist : DEFAULT_CONFIG.allowlist,
     token: config.token || "",
+    overrides: Array.isArray(config.overrides) ? config.overrides : [],
     clientId,
   };
 }
@@ -462,6 +476,57 @@ function matchesHost(hostPattern, hostname) {
 function globToRegExp(glob) {
   const escaped = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
   return new RegExp(`^${escaped}$`);
+}
+
+// Rebuild the declarativeNetRequest rules that map production assets to local
+// files. Rules are scoped to enabled tabs via `tabIds` and rebuilt wholesale
+// (remove all, add current) so there's no rule-id bookkeeping and no orphans
+// after a service-worker restart. Each override adds a redirect to the bridge's
+// /override endpoint; each enabled tab also gets a rule stripping CSP, because a
+// strict `script-src` would otherwise block the localhost script.
+async function refreshOverrideRules() {
+  if (!chrome.declarativeNetRequest) {
+    return;
+  }
+
+  const settings = await getSettings();
+  const overrides = (settings.overrides || []).filter((entry) => entry?.match && entry?.file);
+
+  const existing = await chrome.declarativeNetRequest.getDynamicRules();
+  const removeRuleIds = existing.map((rule) => rule.id);
+  const addRules = [];
+  let nextId = 1;
+
+  if (overrides.length > 0) {
+    for (const tabId of enabledTabs.keys()) {
+      for (const override of overrides) {
+        addRules.push({
+          id: nextId++,
+          priority: 1,
+          action: {
+            type: "redirect",
+            redirect: { url: `${trimSlash(settings.bridgeUrl)}/override/${encodeURI(override.file)}` },
+          },
+          condition: { urlFilter: override.match, resourceTypes: ["script"], tabIds: [tabId] },
+        });
+      }
+
+      addRules.push({
+        id: nextId++,
+        priority: 1,
+        action: {
+          type: "modifyHeaders",
+          responseHeaders: [
+            { header: "content-security-policy", operation: "remove" },
+            { header: "content-security-policy-report-only", operation: "remove" },
+          ],
+        },
+        condition: { resourceTypes: ["main_frame", "sub_frame"], tabIds: [tabId] },
+      });
+    }
+  }
+
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
 }
 
 // Show the bridged-tab count as a badge on each enabled tab only. Tabs that

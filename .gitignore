@@ -9,3 +9,10 @@ coverage/
 # Local runtime config (may hold an auth token). Copy config.example.json to config.json.
 config.json
 
+# Built menu bar app (build with `npm run menubar`)
+menubar/AgentTabBridge.app/
+
+# Local override files (your prototypes) — served by the bridge, not committed
+overrides/*
+!overrides/README.md
+

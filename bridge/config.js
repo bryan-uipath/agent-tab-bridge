@@ -16,6 +16,7 @@ const DEFAULTS = {
   ],
   allowedOrigins: [],
   token: "",
+  overrides: [],
 };
 
 // Single source of truth shared by the bridge server and CLI. config.json is

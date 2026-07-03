@@ -17,6 +17,7 @@
     "https://alpha.uipath.com/*",
     "https://*.uipath.co/*",
     "https://*.uipath-dev.com/*",
+    "https://*.dedicated.uipath.com/*",
     "https://*.atlassian.net/*",
     "https://*.atlassian.com/*",
     "https://github.com/*",

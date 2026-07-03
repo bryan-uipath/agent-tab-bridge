@@ -51,6 +51,19 @@ h1 {
   color: #5f6368;
 }
 
+.override:empty {
+  display: none;
+}
+
+.override {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fef7e0;
+  color: #7a5900;
+  font-size: 12px;
+}
+
 .tabs {
   list-style: none;
   margin: 8px 0 0;

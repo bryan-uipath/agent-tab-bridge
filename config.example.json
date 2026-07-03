@@ -12,5 +12,6 @@
     "https://*.github.com/*"
   ],
   "allowedOrigins": [],
-  "token": ""
+  "token": "",
+  "overrides": []
 }

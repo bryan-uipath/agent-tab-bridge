@@ -1,6 +1,7 @@
 const stateEl = document.querySelector("#state");
 const tabEl = document.querySelector("#tab");
 const messageEl = document.querySelector("#message");
+const overrideEl = document.querySelector("#override");
 const tabsEl = document.querySelector("#tabs");
 const toggleButton = document.querySelector("#toggle");
 const optionsButton = document.querySelector("#options");
@@ -53,6 +54,14 @@ function render(status) {
     : "This URL is not in the allowlist.";
   toggleButton.disabled = !status.allowed;
   toggleButton.textContent = status.enabled ? "Disable for this tab" : "Enable for this tab";
+
+  if (status.overridesActive) {
+    overrideEl.textContent = `⚠ ${status.overrideCount} script override${status.overrideCount === 1 ? "" : "s"} active — CSP relaxed on this tab`;
+  } else if (status.overrideCount > 0) {
+    overrideEl.textContent = `${status.overrideCount} override${status.overrideCount === 1 ? "" : "s"} configured (enable this tab to apply)`;
+  } else {
+    overrideEl.textContent = "";
+  }
 
   renderEnabledTabs(status);
 }
