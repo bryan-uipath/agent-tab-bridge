@@ -267,6 +267,10 @@ async function executeCommand(tab, command) {
       return await executeSnapshot(tab.id);
     }
 
+    if (command.type === "storage") {
+      return await executeStorage(tab.id, command);
+    }
+
     if (command.type === "screenshot") {
       return await executeScreenshot(tab.windowId);
     }
@@ -286,6 +290,10 @@ async function executeEval(tabId, command) {
     return { ok: false, error: { message: "Eval command requires non-empty code." } };
   }
 
+  if (command.backend === "cdp") {
+    return evalViaDebugger(tabId, command.code);
+  }
+
   const world = command.world === "ISOLATED" ? "ISOLATED" : "MAIN";
   const [injectionResult] = await chrome.scripting.executeScript({
     target: { tabId },
@@ -294,7 +302,63 @@ async function executeEval(tabId, command) {
     args: [command.code],
   });
 
-  return injectionResult?.result ?? { ok: false, error: { message: "No result returned." } };
+  const result = injectionResult?.result ?? { ok: false, error: { message: "No result returned." } };
+
+  // A strict page CSP (no unsafe-eval) blocks eval() in both worlds and
+  // surfaces as an EvalError. The debugger API is exempt from page CSP, so
+  // retry there instead of failing.
+  if (!result.ok && result.error?.name === "EvalError") {
+    return evalViaDebugger(tabId, command.code);
+  }
+
+  return result;
+}
+
+// Evaluate through CDP (chrome.debugger), which bypasses page CSP. Running
+// caller-supplied code is this command's purpose; it is gated by the
+// local-only bridge and the user's explicit per-tab opt-in. Chrome shows an
+// "is debugging this browser" infobar while attached; attach/detach per
+// command keeps it transient. Results must survive returnByValue (JSON):
+// DOM nodes and functions are rejected by the protocol rather than summarized.
+async function evalViaDebugger(tabId, code) {
+  const target = { tabId };
+  await chrome.debugger.attach(target, "1.3");
+
+  try {
+    const response = await chrome.debugger.sendCommand(target, "Runtime.evaluate", {
+      expression: code,
+      returnByValue: true,
+      awaitPromise: true,
+      userGesture: true,
+    });
+
+    if (response.exceptionDetails) {
+      const exception = response.exceptionDetails;
+      return {
+        ok: false,
+        error: {
+          name: exception.exception?.className || "Error",
+          message: exception.exception?.description || exception.text || "Evaluation failed.",
+        },
+        backend: "cdp",
+      };
+    }
+
+    return { ok: true, value: response.result?.value, backend: "cdp" };
+  } finally {
+    await chrome.debugger.detach(target).catch(() => undefined);
+  }
+}
+
+async function executeStorage(tabId, command) {
+  const [injectionResult] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: "MAIN",
+    func: collectStorage,
+    args: [command.includeValues === true],
+  });
+
+  return { ok: true, value: injectionResult?.result };
 }
 
 async function executeSnapshot(tabId) {
@@ -462,6 +526,50 @@ function runUserCode(source) {
         stack: error?.stack,
       },
     }));
+}
+
+// Injected as a function (not an eval'd string), so it works on pages whose
+// CSP forbids unsafe-eval. Values are omitted by default to keep results
+// small; JWTs are always decoded since tokens are the usual reason to look.
+function collectStorage(includeValues) {
+  const jwtRe = /eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+/g;
+
+  const decodeJwt = (token) => {
+    try {
+      return JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    } catch {
+      return null;
+    }
+  };
+
+  const sweep = (storage) => {
+    const entries = [];
+
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      const value = storage.getItem(key) ?? "";
+      const entry = { key, length: value.length };
+      const jwts = (value.match(jwtRe) || []).map(decodeJwt).filter(Boolean);
+
+      if (jwts.length) {
+        entry.jwts = jwts;
+      }
+
+      if (includeValues) {
+        entry.value = value.slice(0, 4000);
+      }
+
+      entries.push(entry);
+    }
+
+    return entries;
+  };
+
+  return {
+    url: location.href,
+    localStorage: sweep(localStorage),
+    sessionStorage: sweep(sessionStorage),
+  };
 }
 
 function collectPageSnapshot() {

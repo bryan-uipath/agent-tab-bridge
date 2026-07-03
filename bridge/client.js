@@ -110,9 +110,18 @@ async function listTabs() {
 
 function buildCommand(commandType, args) {
   if (commandType === "eval") {
+    const cdp = args.includes("--cdp");
     return {
       type: "eval",
-      code: args.join(" "),
+      code: args.filter((arg) => arg !== "--cdp").join(" "),
+      ...(cdp ? { backend: "cdp" } : {}),
+    };
+  }
+
+  if (commandType === "storage") {
+    return {
+      type: "storage",
+      includeValues: args.includes("--values"),
     };
   }
 
@@ -175,7 +184,8 @@ function printHelp() {
   node bridge/client.js ping
   node bridge/client.js snapshot
   node bridge/client.js screenshot
-  node bridge/client.js eval "document.title"
+  node bridge/client.js storage             # keys + decoded JWTs; add --values for raw values
+  node bridge/client.js eval "document.title"   # add --cdp to force the debugger backend
 
 Targeting (when more than one tab is enabled):
   node bridge/client.js --tab <id> snapshot   # id comes from \`tabs\`

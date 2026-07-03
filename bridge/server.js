@@ -128,8 +128,8 @@ function queueCommand(command) {
     throw new Error("Command must be a JSON object.");
   }
 
-  if (!["eval", "snapshot", "screenshot", "ping"].includes(command.type)) {
-    throw new Error("Command type must be eval, snapshot, screenshot, or ping.");
+  if (!["eval", "snapshot", "screenshot", "storage", "ping"].includes(command.type)) {
+    throw new Error("Command type must be eval, snapshot, screenshot, storage, or ping.");
   }
 
   if (command.type === "eval" && typeof command.code !== "string") {
@@ -145,6 +145,8 @@ function queueCommand(command) {
     type: command.type,
     code: command.code,
     world: command.world === "ISOLATED" ? "ISOLATED" : "MAIN",
+    backend: command.backend === "cdp" ? "cdp" : undefined,
+    includeValues: command.includeValues === true || undefined,
     tabId: command.tabId ?? null,
     createdAt: new Date().toISOString(),
   };
