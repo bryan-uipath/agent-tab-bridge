@@ -68,6 +68,7 @@ The options page (`src/options.js`/`.html`) is **read-only** — it displays the
 - Disabled by default; enablement is per active tab via the popup.
 - There is no URL allowlist. The extension requests `<all_urls>`, keeps access scoped to tabs the user explicitly enables, and warns in the popup that local tools can read page data and run JavaScript on authenticated pages.
 - Enabled tabs remain bridged across navigation. If Chrome refuses script injection on a protected surface, the extension auto-disables that tab.
+- The extension validates `bridgeUrl` as plain HTTP on `localhost` or `127.0.0.1` before making bridge requests.
 - **CORS:** `setCorsHeaders` reflects `Access-Control-Allow-Origin` only when the request `Origin` matches a `config.allowedOrigins` pattern via `matchesOrigin` (structural host match, empty by default → no cross-origin browser access). Never reintroduce `*`.
 - **Auth:** if `config.token` (or `AGENT_TAB_BRIDGE_TOKEN`) is set, `isAuthorized` requires `Authorization: Bearer <token>` on every endpoint except `/health` and `/override/*`, compared with `crypto.timingSafeEqual`. The extension and CLI send it automatically (`authHeaders`). Empty token = unauthenticated mode (server warns on startup).
 - **Script overrides** (`config.overrides`) strip page CSP on enabled tabs and inject local code into a live prod session — a deliberate, powerful relaxation. Keep the list empty when not prototyping; rules remain scoped to explicitly enabled tabs.

@@ -6,6 +6,7 @@ const DEFAULT_CONFIG = {
 
 const enabledTabs = new Map();
 let lastPollByTab = new Map();
+const navigationVersionByTab = new Map();
 let configPromise = null;
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -74,6 +75,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   }
 
   lastPollByTab.delete(tabId);
+  navigationVersionByTab.delete(tabId);
   await updateBadge();
   await refreshOverrideRules();
 });
@@ -87,6 +89,14 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     return;
   }
 
+  if (changeInfo.status === "loading") {
+    const version = navigationVersionByTab.get(tabId) ?? 0;
+    navigationVersionByTab.set(tabId, version + 1);
+    return;
+  }
+
+  const navigationVersion = navigationVersionByTab.get(tabId) ?? 0;
+
   // A full document load wipes the injected keepalive, so re-inject it once the
   // navigation completes. This keeps the bridge enabled across reloads and
   // navigations until the user disables it or Chrome rejects injection.
@@ -97,6 +107,10 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
         files: ["src/keepalive.js"],
       });
     } catch {
+      if (navigationVersionByTab.get(tabId) !== navigationVersion) {
+        return;
+      }
+
       await disableTab(tabId, tab?.windowId);
     }
   }
@@ -178,6 +192,8 @@ async function listEnabledTabs() {
 }
 
 async function enableTab(tab) {
+  // Validate the bridge destination before injecting or recording enablement.
+  await getSettings();
   await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     files: ["src/keepalive.js"],
@@ -190,6 +206,7 @@ async function enableTab(tab) {
 async function disableTab(tabId, windowId) {
   enabledTabs.delete(tabId);
   lastPollByTab.delete(tabId);
+  navigationVersionByTab.delete(tabId);
   await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => undefined);
   await updateBadge();
   await refreshOverrideRules();
@@ -393,7 +410,7 @@ async function getSettings() {
   }
 
   return {
-    bridgeUrl: config.bridgeUrl,
+    bridgeUrl: validateBridgeUrl(config.bridgeUrl),
     token: config.token || "",
     overrides: Array.isArray(config.overrides) ? config.overrides : [],
     clientId,
@@ -411,11 +428,16 @@ async function refreshOverrideRules() {
     return;
   }
 
-  const settings = await getSettings();
-  const overrides = (settings.overrides || []).filter((entry) => entry?.match && entry?.file);
-
   const existing = await chrome.declarativeNetRequest.getDynamicRules();
   const removeRuleIds = existing.map((rule) => rule.id);
+
+  if (enabledTabs.size === 0) {
+    await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules: [] });
+    return;
+  }
+
+  const settings = await getSettings();
+  const overrides = (settings.overrides || []).filter((entry) => entry?.match && entry?.file);
   const addRules = [];
   let nextId = 1;
 
@@ -465,6 +487,24 @@ async function updateBadge() {
 
 function trimSlash(value) {
   return value.replace(/\/+$/, "");
+}
+
+function validateBridgeUrl(value) {
+  let parsed;
+
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("Bridge URL must be http://localhost or http://127.0.0.1.");
+  }
+
+  const isLocalhost = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+
+  if (parsed.protocol !== "http:" || !isLocalhost) {
+    throw new Error("Bridge URL must be http://localhost or http://127.0.0.1.");
+  }
+
+  return value;
 }
 
 function normalizeError(error) {

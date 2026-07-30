@@ -50,13 +50,16 @@ Older `config.json` files may still contain an `allowlist` field. It is ignored 
 The bundled skill teaches Claude Code and Codex to discover and use the bridge. From the repository root, install it for both agents with:
 
 ```bash
-for skills_root in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
+for skills_root in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
   mkdir -p "$skills_root"
-  ln -s "$PWD/.claude/skills/agent-tab-bridge" "$skills_root/agent-tab-bridge"
+  destination="$skills_root/agent-tab-bridge"
+  if [ ! -e "$destination" ] && [ ! -L "$destination" ]; then
+    ln -s "$PWD/.claude/skills/agent-tab-bridge" "$destination"
+  fi
 done
 ```
 
-The command deliberately refuses to replace an existing installation. Restart the agent session after installing the skill.
+The command leaves an existing installation untouched. Restart the agent session after installing the skill.
 
 ## Run The Local Bridge
 
@@ -153,3 +156,4 @@ Swap a production script for a local file so you can prototype changes against a
 - Overrides are scoped to enabled tabs and **strip the page's `content-security-policy`** on those tabs, because a strict `script-src` would otherwise block the localhost script. This is a real, temporary security relaxation — keep overrides empty when you're not prototyping.
 - Files are served with `Cache-Control: no-store`, so edits apply on the next reload. No page reload happens automatically.
 - No SRI on UiPath bundles today, so swapped scripts aren't rejected by integrity checks (verified against captured traffic).
+

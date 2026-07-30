@@ -10,8 +10,8 @@ request to the bridge, which serves the file from this directory:
 ]
 ```
 
-- `match` is a declarativeNetRequest `urlFilter` (substring / `*` wildcards)
-  tested against the request URL.
+- `match` is a declarativeNetRequest `urlFilter` (substring / `*` wildcards) tested
+  against the request URL.
 - `file` is resolved inside this directory and served at
   `http://127.0.0.1:<port>/override/<file>` with `Cache-Control: no-store`, so
   edits show up on the next reload.

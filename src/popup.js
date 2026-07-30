@@ -101,3 +101,4 @@ function renderError(error) {
 function setBusy(isBusy) {
   toggleButton.disabled = isBusy || toggleButton.disabled;
 }
+
