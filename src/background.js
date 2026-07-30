@@ -1,14 +1,5 @@
 const DEFAULT_CONFIG = {
   bridgeUrl: "http://127.0.0.1:3107",
-  allowlist: [
-    "https://alpha.uipath.com/*",
-    "https://*.uipath.co/*",
-    "https://*.uipath-dev.com/*",
-    "https://*.atlassian.net/*",
-    "https://*.atlassian.com/*",
-    "https://github.com/*",
-    "https://*.github.com/*",
-  ],
   token: "",
   overrides: [],
 };
@@ -96,20 +87,18 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     return;
   }
 
-  const settings = await getSettings();
-
-  if (!isUrlAllowed(tab?.url ?? "", settings.allowlist)) {
-    await disableTab(tabId, tab?.windowId);
-    return;
-  }
-
   // A full document load wipes the injected keepalive, so re-inject it once the
   // navigation completes. This keeps the bridge enabled across reloads and
-  // navigations that stay within the allowlist.
+  // navigations until the user disables it or Chrome rejects injection.
   if (changeInfo.status === "complete") {
-    await chrome.scripting
-      .executeScript({ target: { tabId }, files: ["src/keepalive.js"] })
-      .catch(() => undefined);
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ["src/keepalive.js"],
+      });
+    } catch {
+      await disableTab(tabId, tab?.windowId);
+    }
   }
 });
 
@@ -151,7 +140,6 @@ async function getActiveTab() {
 
 async function getTabStatus(tab) {
   const settings = await getSettings();
-  const allowed = isUrlAllowed(tab.url ?? "", settings.allowlist);
   const enabled = enabledTabs.has(tab.id);
   const enabledList = await listEnabledTabs();
   const overrideCount = (settings.overrides || []).filter((entry) => entry?.match && entry?.file).length;
@@ -163,7 +151,6 @@ async function getTabStatus(tab) {
       url: tab.url ?? "",
       title: tab.title ?? "",
     },
-    allowed,
     enabled,
     enabledCount: enabledList.length,
     enabledTabs: enabledList.map((entry) => ({ ...entry, active: entry.id === tab.id })),
@@ -172,7 +159,6 @@ async function getTabStatus(tab) {
     overrideCount,
     overridesActive: enabled && overrideCount > 0,
     bridgeUrl: settings.bridgeUrl,
-    allowlist: settings.allowlist,
   };
 }
 
@@ -192,17 +178,11 @@ async function listEnabledTabs() {
 }
 
 async function enableTab(tab) {
-  const settings = await getSettings();
-
-  if (!isUrlAllowed(tab.url ?? "", settings.allowlist)) {
-    throw new Error("This tab URL is not in the Agent Tab Bridge allowlist.");
-  }
-
-  enabledTabs.set(tab.id, { windowId: tab.windowId, startedAt: Date.now() });
   await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     files: ["src/keepalive.js"],
   });
+  enabledTabs.set(tab.id, { windowId: tab.windowId, startedAt: Date.now() });
   await updateBadge();
   await refreshOverrideRules();
 }
@@ -414,68 +394,10 @@ async function getSettings() {
 
   return {
     bridgeUrl: config.bridgeUrl,
-    allowlist: Array.isArray(config.allowlist) ? config.allowlist : DEFAULT_CONFIG.allowlist,
     token: config.token || "",
     overrides: Array.isArray(config.overrides) ? config.overrides : [],
     clientId,
   };
-}
-
-function isUrlAllowed(url, allowlist) {
-  let parsed;
-
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return false;
-  }
-
-  return allowlist.some((pattern) => matchesPattern(pattern, parsed));
-}
-
-// Chrome-style match patterns: scheme://host/path. Scheme and path use `*` as a
-// wildcard, but the host is matched structurally (against the parsed hostname
-// only) so a crafted path like `/.uipath.co/` can't spoof an allowed host.
-function matchesPattern(pattern, parsed) {
-  const match = /^(\*|https?):\/\/([^/]+)(\/.*)?$/.exec(pattern);
-
-  if (!match) {
-    return false;
-  }
-
-  const [, scheme, hostPattern, pathPattern = "/*"] = match;
-
-  if (scheme !== "*" && `${scheme}:` !== parsed.protocol) {
-    return false;
-  }
-
-  if (!matchesHost(hostPattern, parsed.hostname)) {
-    return false;
-  }
-
-  return globToRegExp(pathPattern).test(parsed.pathname + parsed.search);
-}
-
-function matchesHost(hostPattern, hostname) {
-  if (hostPattern === "*") {
-    return true;
-  }
-
-  if (hostPattern.startsWith("*.")) {
-    const base = hostPattern.slice(2);
-    return hostname === base || hostname.endsWith(`.${base}`);
-  }
-
-  return hostname === hostPattern;
-}
-
-function globToRegExp(glob) {
-  const escaped = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
-  return new RegExp(`^${escaped}$`);
 }
 
 // Rebuild the declarativeNetRequest rules that map production assets to local

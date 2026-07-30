@@ -1,6 +1,6 @@
 # Agent Tab Bridge
 
-Agent Tab Bridge is a local-first Chromium extension for explicitly bridging one allowed browser tab to local agent tooling.
+Agent Tab Bridge is a local-first Chromium extension for explicitly bridging an opted-in browser tab to local agent tooling.
 
 It is designed for workflows where a user is already authenticated in their normal browser profile and wants to temporarily allow local tools to inspect or execute JavaScript in one tab. Access is opt-in per tab from the extension popup.
 
@@ -8,15 +8,8 @@ It is designed for workflows where a user is already authenticated in their norm
 
 - Disabled by default.
 - Enablement is per active tab.
-- Navigating an enabled tab keeps the bridge on only while the destination stays in the allowlist; leaving the allowlist disables it automatically.
-- Allowed URL patterns are configurable in `config.json`. The default allowlist is:
-  - `https://alpha.uipath.com/*`
-  - `https://*.uipath.co/*`
-  - `https://*.uipath-dev.com/*`
-  - `https://*.atlassian.net/*`
-  - `https://*.atlassian.com/*`
-  - `https://github.com/*`
-  - `https://*.github.com/*`
+- An enabled tab stays bridged across reloads and navigation until the user disables it, closes it, or Chrome refuses extension access to the destination.
+- The extension requests access to all URLs so the explicit per-tab opt-in works on any page Chrome permits. The popup warns about this access before every enablement.
 - The bridge URL must be localhost: `http://127.0.0.1:<port>` or `http://localhost:<port>`.
 - The bridge serves CORS headers only to origins you list in `allowedOrigins` (empty by default), so arbitrary websites cannot queue commands.
 - Set a `token` in `config.json` to require `Authorization: Bearer <token>` on every bridge request except `/health`. With no token, the bridge runs unauthenticated and warns on startup.
@@ -28,20 +21,20 @@ It is designed for workflows where a user is already authenticated in their norm
 
 ```bash
 npm run setup          # create config.json from config.example.json
-# edit config.json as needed, then:
-npm run sync-manifest  # regenerate manifest.json host_permissions from the allowlist
+# edit config.json as needed
 ```
 
 | Field | Used by | Purpose |
 | --- | --- | --- |
 | `host`, `port` | bridge | Address the server binds to |
 | `bridgeUrl` | extension, CLI | Localhost URL the extension and CLI dial |
-| `allowlist` | extension | URL patterns a tab must match to be enabled |
 | `allowedOrigins` | bridge | Origins allowed to make cross-origin (browser) requests |
 | `token` | bridge, extension, CLI | Shared bearer token; empty disables auth |
 | `overrides` | extension, bridge | Map production asset URLs to local files (see Script overrides) |
 
-`manifest.json` `host_permissions` cannot be read from `config.json` at runtime (MV3 reads it statically at load), so `npm run sync-manifest` regenerates it from the allowlist. Run it after changing the allowlist, then reload the unpacked extension.
+`manifest.json` declares `<all_urls>` because Manifest V3 reads host permissions statically and the bridge must be able to re-inject its keepalive after cross-origin navigation. Chrome still blocks extension scripting on protected surfaces such as `chrome://` pages.
+
+Older `config.json` files may still contain an `allowlist` field. It is ignored and can be removed.
 
 ## Install The Extension
 
@@ -50,7 +43,20 @@ npm run sync-manifest  # regenerate manifest.json host_permissions from the allo
 3. Enable Developer mode.
 4. Click Load unpacked.
 5. Select this repository folder.
-6. Adjust `config.json` as needed, then run `npm run sync-manifest` and reload the extension. The options page shows the active config read-only.
+6. Adjust `config.json` as needed, then reload the extension. The options page shows the active config read-only.
+
+## Install The Agent Skill
+
+The bundled skill teaches Claude Code and Codex to discover and use the bridge. From the repository root, install it for both agents with:
+
+```bash
+for skills_root in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
+  mkdir -p "$skills_root"
+  ln -s "$PWD/.claude/skills/agent-tab-bridge" "$skills_root/agent-tab-bridge"
+done
+```
+
+The command deliberately refuses to replace an existing installation. Restart the agent session after installing the skill.
 
 ## Run The Local Bridge
 
@@ -73,7 +79,7 @@ The menu bar item shows whether the bridge is running and how many tabs are brid
 
 ## Use It
 
-1. Open an allowed URL in Chrome.
+1. Open a webpage in Chrome.
 2. Click the Agent Tab Bridge extension button.
 3. Click Enable for this tab.
 4. Send commands from the local CLI:
@@ -143,8 +149,7 @@ Swap a production script for a local file so you can prototype changes against a
 
 3. Enable the target tab from the popup, then reload the page. The popup warns while overrides are active.
 
-- `match` is a `declarativeNetRequest` `urlFilter` (substring / `*`) tested against the request URL. The matched host must be in `manifest.json` `host_permissions` — add it to the allowlist and run `npm run sync-manifest` if it isn't (e.g. a CDN host).
+- `match` is a `declarativeNetRequest` `urlFilter` (substring / `*`) tested against the request URL.
 - Overrides are scoped to enabled tabs and **strip the page's `content-security-policy`** on those tabs, because a strict `script-src` would otherwise block the localhost script. This is a real, temporary security relaxation — keep overrides empty when you're not prototyping.
 - Files are served with `Cache-Control: no-store`, so edits apply on the next reload. No page reload happens automatically.
 - No SRI on UiPath bundles today, so swapped scripts aren't rejected by integrity checks (verified against captured traffic).
-

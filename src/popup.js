@@ -45,14 +45,12 @@ function render(status) {
   }
 
   stateEl.classList.toggle("enabled", status.enabled);
-  stateEl.classList.toggle("blocked", !status.allowed);
-  stateEl.textContent = status.enabled ? "Enabled" : status.allowed ? "Ready" : "Blocked";
+  stateEl.classList.remove("blocked");
+  stateEl.textContent = status.enabled ? "Enabled" : "Ready";
 
   tabEl.textContent = status.tab.url || "No active tab URL";
-  messageEl.textContent = status.allowed
-    ? `Bridge: ${status.bridgeUrl}`
-    : "This URL is not in the allowlist.";
-  toggleButton.disabled = !status.allowed;
+  messageEl.textContent = `Bridge: ${status.bridgeUrl}`;
+  toggleButton.disabled = false;
   toggleButton.textContent = status.enabled ? "Disable for this tab" : "Enable for this tab";
 
   if (status.overridesActive) {
@@ -103,4 +101,3 @@ function renderError(error) {
 function setBusy(isBusy) {
   toggleButton.disabled = isBusy || toggleButton.disabled;
 }
-

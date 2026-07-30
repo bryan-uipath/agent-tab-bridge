@@ -12,7 +12,6 @@ A local-first Chromium (Manifest V3) extension plus a local Node HTTP bridge tha
 npm run setup          # create config.json from config.example.json (first-time)
 npm run bridge         # start the local bridge server on the configured host/port
 npm run menubar        # build the macOS menu bar app (menubar/AgentTabBridge.app)
-npm run sync-manifest  # regenerate manifest.json host_permissions from config allowlist
 npm run check          # syntax-check all JS via `node --check` (this repo's only "test"/lint)
 ```
 
@@ -37,7 +36,7 @@ MV3 service workers die when idle, so polling can't run on a `setInterval` in th
 A full document load wipes the injected keepalive, so `chrome.tabs.onUpdated` re-injects it on `status === "complete"` to keep polling alive across reloads. (Same-document SPA navigations via `pushState` don't reload the document, so the keepalive survives them untouched.)
 
 ### Multiple tabs & command routing
-Several tabs can be bridged at once; each injects its own keepalive and polls with its own `tabId`. `chrome.tabs.onUpdated` auto-disables a tab **only when it navigates off the allowlist** (otherwise it re-injects the keepalive, see above), and `onRemoved` cleans up. Disabling posts a `tab-disabled` result back to the bridge, which drops that tab from `clients`.
+Several tabs can be bridged at once; each injects its own keepalive and polls with its own `tabId`. `chrome.tabs.onUpdated` re-injects the keepalive after navigation and auto-disables the tab only if Chrome rejects injection (for example, on a protected `chrome://` page); `onRemoved` cleans up. Disabling posts a `tab-disabled` result back to the bridge, which drops that tab from `clients`.
 
 Because multiple tabs poll the same queue, a command carries an optional target `tabId`. `takeCommandFor(tabId)` hands a polling tab the first command **targeted at it or left untargeted** — it scans rather than shifting the head, so a command for one tab can't block another's. `bridge/client.js` resolves the target before enqueuing: explicit `--tab <id>`, else the sole live tab, else it errors and lists them (`node client.js tabs`). Untargeted commands (e.g. raw `curl`) go to whichever tab polls first. The server tracks live tabs in `clients` keyed by `tabId` (not `clientId` — the extension shares one `clientId` across tabs), pruned after `CLIENT_TTL_MS`. Each enabled tab shows a badge with the bridged-tab count (non-enabled tabs show none); the popup lists them.
 
@@ -54,23 +53,24 @@ When a strict page CSP blocks `eval()` (both worlds fail with `EvalError`), `exe
 `storage` (`collectStorage` in `src/background.js`) dumps local/sessionStorage keys + lengths, decodes JWTs found in values, and includes raw values only with `includeValues: true` (CLI `--values`). It injects a function rather than an eval'd string, so it works under strict CSP without the debugger.
 
 ### Script overrides (map-to-local)
-`config.overrides` (`[{ match, file }]`) lets you serve a local file in place of a production asset for prototyping. `refreshOverrideRules()` in `src/background.js` rebuilds `declarativeNetRequest` **dynamic rules** (wholesale remove-all/add so there's no id bookkeeping or post-restart orphans), scoped to enabled tabs via `condition.tabIds`: a `redirect` rule per override (matched by `urlFilter`) → `http://127.0.0.1:<port>/override/<file>`, plus one `modifyHeaders` rule per enabled tab that **strips `content-security-policy`** (a strict `script-src` would otherwise block the localhost script). It's called on enable/disable/remove and once at SW startup (to clear stale rules). The bridge serves the file via `serveOverride` from `overrides/` (path-traversal-guarded, `ACAO: *`, `no-store`); `/override/` is unauthenticated because the page loads it as a subresource that can't carry the token. Redirects require `host_permissions` for the matched host, so a CDN-hosted bundle needs that host added to the allowlist + `sync-manifest`. MV3 needs no SRI handling here — UiPath bundles don't use it (verified against captured traffic).
+`config.overrides` (`[{ match, file }]`) lets you serve a local file in place of a production asset for prototyping. `refreshOverrideRules()` in `src/background.js` rebuilds `declarativeNetRequest` **dynamic rules** (wholesale remove-all/add so there's no id bookkeeping or post-restart orphans), scoped to enabled tabs via `condition.tabIds`: a `redirect` rule per override (matched by `urlFilter`) → `http://127.0.0.1:<port>/override/<file>`, plus one `modifyHeaders` rule per enabled tab that **strips `content-security-policy`** (a strict `script-src` would otherwise block the localhost script). It's called on enable/disable/remove and once at SW startup (to clear stale rules). The bridge serves the file via `serveOverride` from `overrides/` (path-traversal-guarded, `ACAO: *`, `no-store`); `/override/` is unauthenticated because the page loads it as a subresource that can't carry the token. MV3 needs no SRI handling here — UiPath bundles don't use it (verified against captured traffic).
 
 ## Configuration (single source of truth)
 
-`config.json` (gitignored; `config.example.json` is the committed template) is read by **both** the Node side and the extension. `bridge/config.js` loads it via `fs` for `server.js`/`client.js`; the service worker loads it via `fetch(chrome.runtime.getURL("config.json"))` in `loadConfig()`. Both fall back to `config.example.json`, then baked-in defaults. Fields: `host`, `port`, `bridgeUrl`, `allowlist`, `allowedOrigins`, `token`, `overrides`.
+`config.json` (gitignored; `config.example.json` is the committed template) is read by **both** the Node side and the extension. `bridge/config.js` loads it via `fs` for `server.js`/`client.js`; the service worker loads it via `fetch(chrome.runtime.getURL("config.json"))` in `loadConfig()`. Both fall back to `config.example.json`, then baked-in defaults. Fields: `host`, `port`, `bridgeUrl`, `allowedOrigins`, `token`, `overrides`.
 
-**The one thing config.json can't drive:** MV3 reads `manifest.json` `host_permissions` statically at load time. `npm run sync-manifest` (`scripts/sync-manifest.js`) regenerates it from `allowlist` + the localhost entries. Run it after changing the allowlist, then reload the extension. `host_permissions` must stay a superset of the runtime allowlist.
+MV3 reads `manifest.json` `host_permissions` statically at load time. The extension declares `<all_urls>` so an explicitly enabled tab can stay bridged across cross-origin navigation.
 
 The options page (`src/options.js`/`.html`) is **read-only** — it displays the loaded config; there is no `saveSettings`. Only `clientId` lives in `chrome.storage.local` (generated per install).
 
 ## Safety Model (do not weaken without explicit instruction)
 
 - Disabled by default; enablement is per active tab via the popup.
-- URL allowlist is enforced by `isUrlAllowed`/`matchesPattern` before a tab can be enabled and on every navigation. Patterns are Chrome-style match patterns (`scheme://host/path`): the **host is matched structurally** against the parsed hostname (`*.` = that domain or any subdomain), while scheme/path use `*` wildcards. This deliberately prevents a crafted path (e.g. `/.uipath.co/`) from spoofing an allowed host — don't revert to matching `*` against the whole URL string.
+- There is no URL allowlist. The extension requests `<all_urls>`, keeps access scoped to tabs the user explicitly enables, and warns in the popup that local tools can read page data and run JavaScript on authenticated pages.
+- Enabled tabs remain bridged across navigation. If Chrome refuses script injection on a protected surface, the extension auto-disables that tab.
 - **CORS:** `setCorsHeaders` reflects `Access-Control-Allow-Origin` only when the request `Origin` matches a `config.allowedOrigins` pattern via `matchesOrigin` (structural host match, empty by default → no cross-origin browser access). Never reintroduce `*`.
 - **Auth:** if `config.token` (or `AGENT_TAB_BRIDGE_TOKEN`) is set, `isAuthorized` requires `Authorization: Bearer <token>` on every endpoint except `/health` and `/override/*`, compared with `crypto.timingSafeEqual`. The extension and CLI send it automatically (`authHeaders`). Empty token = unauthenticated mode (server warns on startup).
-- **Script overrides** (`config.overrides`) strip page CSP on enabled tabs and inject local code into a live prod session — a deliberate, powerful relaxation. Keep the list empty when not prototyping; it's scoped to enabled+allowlisted tabs only. Don't broaden its scope (e.g. to all tabs) without explicit instruction.
+- **Script overrides** (`config.overrides`) strip page CSP on enabled tabs and inject local code into a live prod session — a deliberate, powerful relaxation. Keep the list empty when not prototyping; rules remain scoped to explicitly enabled tabs.
 
 ## HTTP API (bridge/server.js)
 

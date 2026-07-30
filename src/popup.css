@@ -51,10 +51,7 @@ h1 {
   color: #5f6368;
 }
 
-.override:empty {
-  display: none;
-}
-
+.warning,
 .override {
   margin: 6px 0 0;
   padding: 6px 8px;
@@ -62,6 +59,10 @@ h1 {
   background: #fef7e0;
   color: #7a5900;
   font-size: 12px;
+}
+
+.override:empty {
+  display: none;
 }
 
 .tabs {
@@ -117,4 +118,3 @@ button.secondary {
   background: #f1f3f4;
   color: #202124;
 }
-

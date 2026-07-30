@@ -20,7 +20,7 @@ curl -sS http://127.0.0.1:3107/api/clients     # any tab enabled? (look at clien
 ```
 
 - `/health` fails to connect → the bridge isn't running. Tell the user to run `npm run bridge` in the repo. Do not start it yourself unless asked.
-- `/health` ok but `clients` is empty → no live tab. Ask the user to open an allowlisted page and click **Enable for this tab** in the extension popup.
+- `/health` ok but `clients` is empty → no live tab. Ask the user to open the page they want to bridge and click **Enable for this tab** in the extension popup.
 - One or more clients → you're good. Each entry's `tabId`/`url`/`title` is one bridged tab. If more than one is enabled you must pick which tab a command runs in (see Step 3).
 
 ## Step 2 — Auth (only if a token is configured)
@@ -84,5 +84,5 @@ To test a local code change against a real, authenticated page, map a production
 
 - **Read-first.** Prefer `snapshot`/`eval` reads. Treat anything that mutates page state or submits forms as an outward action — confirm with the user first.
 - **Know which tab.** Several tabs may be enabled. With one, commands target it automatically; with more than one, always pass `--tab <id>` (or a `tabId` in the HTTP body) so you act on the tab you mean. Re-check `/api/clients` if unsure.
-- **Navigation.** The bridge stays enabled across reloads/navigations only while the URL stays in the allowlist; leaving it auto-disables. If commands suddenly 404/time out, re-check availability (Step 1) — the tab may have navigated off-allowlist or closed.
+- **Navigation.** The bridge stays enabled across reloads and navigation until the user disables or closes the tab. Chrome-protected surfaces such as `chrome://` pages cannot be scripted and cause the tab to auto-disable. If commands suddenly 404/time out, re-check availability (Step 1).
 - **Don't exfiltrate.** Page contents may be sensitive/authenticated. Use them to answer the task; don't send them anywhere external.

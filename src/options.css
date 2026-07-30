@@ -21,8 +21,7 @@ label {
   font-weight: 650;
 }
 
-input,
-textarea {
+input {
   box-sizing: border-box;
   width: 100%;
   margin-top: 6px;
@@ -30,10 +29,6 @@ textarea {
   border-radius: 6px;
   padding: 8px 10px;
   font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-textarea {
-  resize: vertical;
 }
 
 button {
@@ -55,4 +50,3 @@ button {
 #status.error {
   color: #a50e0e;
 }
-
