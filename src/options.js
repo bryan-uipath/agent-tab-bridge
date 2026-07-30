@@ -1,5 +1,4 @@
 const bridgeUrlInput = document.querySelector("#bridge-url");
-const allowlistInput = document.querySelector("#allowlist");
 const authInput = document.querySelector("#auth");
 const statusEl = document.querySelector("#status");
 
@@ -15,6 +14,5 @@ async function load() {
   }
 
   bridgeUrlInput.value = response.settings.bridgeUrl;
-  allowlistInput.value = response.settings.allowlist.join("\n");
   authInput.value = response.settings.token ? "Token required" : "None (unauthenticated)";
 }

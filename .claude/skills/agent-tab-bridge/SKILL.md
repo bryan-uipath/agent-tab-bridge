@@ -7,7 +7,8 @@ description: Inspect or run JavaScript in the user's already-authenticated brows
 
 A local Chromium extension + Node bridge that lets you inspect or run JavaScript in browser tabs the user has explicitly opted in. The user is already logged in in their normal profile, so this reaches authenticated internal apps you otherwise can't. Access is opt-in per tab and off by default — you cannot enable a tab yourself; the user does that from the extension popup. One or several tabs can be enabled at once.
 
-Repo (config + CLI live here): `/Users/bryan.phelps/code/agent-tab-bridge`
+Resolve the repository before using repo-local files: follow this skill directory's install symlink to its physical location, then go up three directories. Call that absolute path `AGENT_TAB_BRIDGE_REPO` in the shell commands below. Do not assume a fixed checkout path.
+
 Default bridge URL: `http://127.0.0.1:3107`
 
 ## Step 1 — Check availability before anything else
@@ -20,7 +21,7 @@ curl -sS http://127.0.0.1:3107/api/clients     # any tab enabled? (look at clien
 ```
 
 - `/health` fails to connect → the bridge isn't running. Tell the user to run `npm run bridge` in the repo. Do not start it yourself unless asked.
-- `/health` ok but `clients` is empty → no live tab. Ask the user to open an allowlisted page and click **Enable for this tab** in the extension popup.
+- `/health` ok but `clients` is empty → no live tab. Ask the user to open the page they want to bridge and click **Enable for this tab** in the extension popup.
 - One or more clients → you're good. Each entry's `tabId`/`url`/`title` is one bridged tab. If more than one is enabled you must pick which tab a command runs in (see Step 3).
 
 ## Step 2 — Auth (only if a token is configured)
@@ -28,7 +29,7 @@ curl -sS http://127.0.0.1:3107/api/clients     # any tab enabled? (look at clien
 If `config.json` in the repo has a non-empty `token`, every request except `/health` needs it:
 
 ```bash
-TOKEN=$(node -e "process.stdout.write(require('/Users/bryan.phelps/code/agent-tab-bridge/config.json').token||'')")
+TOKEN=$(node -e 'process.stdout.write(require(process.argv[1]).token || "")' "$AGENT_TAB_BRIDGE_REPO/config.json")
 # then add:  -H "authorization: Bearer $TOKEN"
 ```
 
@@ -39,17 +40,17 @@ An unauthenticated request against a token-protected bridge returns `401`. If yo
 Easiest via the CLI (runs from anywhere; reads config.json for URL + token):
 
 ```bash
-node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js ping
-node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js snapshot
-node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js screenshot
-node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js eval "document.title"
+node "$AGENT_TAB_BRIDGE_REPO/bridge/client.js" ping
+node "$AGENT_TAB_BRIDGE_REPO/bridge/client.js" snapshot
+node "$AGENT_TAB_BRIDGE_REPO/bridge/client.js" screenshot
+node "$AGENT_TAB_BRIDGE_REPO/bridge/client.js" eval "document.title"
 ```
 
 If more than one tab is enabled, list them and target one by id (with a single enabled tab, `--tab` is optional):
 
 ```bash
-node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js tabs           # id, title, url
-node /Users/bryan.phelps/code/agent-tab-bridge/bridge/client.js --tab <id> snapshot
+node "$AGENT_TAB_BRIDGE_REPO/bridge/client.js" tabs           # id, title, url
+node "$AGENT_TAB_BRIDGE_REPO/bridge/client.js" --tab <id> snapshot
 ```
 
 Over HTTP, add `"tabId": <id>` to the command body to target a tab; omit it to let any enabled tab pick it up.
@@ -78,11 +79,11 @@ For token/auth debugging, prefer `storage` over hand-rolled `eval` — it is CSP
 
 ## Script overrides (prototype a code change in prod)
 
-To test a local code change against a real, authenticated page, map a production script to a local file: write the file into `/Users/bryan.phelps/code/agent-tab-bridge/overrides/`, add `{ "match": "<urlFilter>", "file": "<name>" }` to `config.json`'s `overrides`, then ask the user to reload the extension, enable the tab, and reload the page. The extension redirects the request to the bridge and strips CSP on that tab. This **injects code into a live prod session and relaxes CSP** — only do it when the user has asked you to prototype, confirm before enabling, and clear the `overrides` list when done.
+To test a local code change against a real, authenticated page, map a production script to a local file: write the file into `$AGENT_TAB_BRIDGE_REPO/overrides/`, add `{ "match": "<urlFilter>", "file": "<name>" }` to `config.json`'s `overrides`, then ask the user to reload the extension, enable the tab, and reload the page. The extension redirects the request to the bridge and strips CSP on that tab. This **injects code into a live prod session and relaxes CSP** — only do it when the user has asked you to prototype, confirm before enabling, and clear the `overrides` list when done.
 
 ## Guardrails
 
 - **Read-first.** Prefer `snapshot`/`eval` reads. Treat anything that mutates page state or submits forms as an outward action — confirm with the user first.
 - **Know which tab.** Several tabs may be enabled. With one, commands target it automatically; with more than one, always pass `--tab <id>` (or a `tabId` in the HTTP body) so you act on the tab you mean. Re-check `/api/clients` if unsure.
-- **Navigation.** The bridge stays enabled across reloads/navigations only while the URL stays in the allowlist; leaving it auto-disables. If commands suddenly 404/time out, re-check availability (Step 1) — the tab may have navigated off-allowlist or closed.
+- **Navigation.** The bridge stays enabled across reloads and navigation until the user disables or closes the tab. Chrome-protected surfaces such as `chrome://` pages cannot be scripted and cause the tab to auto-disable. If commands suddenly 404/time out, re-check availability (Step 1).
 - **Don't exfiltrate.** Page contents may be sensitive/authenticated. Use them to answer the task; don't send them anywhere external.

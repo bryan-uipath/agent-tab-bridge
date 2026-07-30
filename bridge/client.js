@@ -71,7 +71,7 @@ async function resolveTarget(explicit) {
   const tabs = await fetchEnabledTabs();
 
   if (tabs.length === 0) {
-    throw new Error("No enabled tab. Open an allowlisted page and click Enable in the extension popup.");
+    throw new Error("No enabled tab. Open a page and click Enable in the extension popup.");
   }
 
   if (tabs.length === 1) {
