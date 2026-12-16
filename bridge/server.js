@@ -20,9 +20,9 @@ const commands = [];
 const results = new Map();
 const clients = new Map();
 
-// A tab is considered live if it has polled within this window. Polling runs
-// roughly once per second, so a tab that closes or is disabled ages out fast.
-const CLIENT_TTL_MS = 6000;
+// Allow a missed minute of background activity plus scheduling jitter.
+// Closing or disabling a tab normally removes it immediately via tab-disabled.
+const CLIENT_TTL_MS = 75_000;
 
 const server = http.createServer(async (request, response) => {
   try {

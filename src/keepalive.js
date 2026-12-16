@@ -1,34 +1,18 @@
 (() => {
-  if (window.__agentTabBridgeKeepalive) {
-    return;
-  }
+  if (window.__agentTabBridgeKeepalive) return;
 
-  window.__agentTabBridgeKeepalive = true;
-
-  const port = chrome.runtime.connect({ name: "agent-tab-bridge-keepalive" });
-  const tabIdPromise = chrome.runtime.sendMessage({ type: "getStatus" });
-  let tabId = null;
-
-  tabIdPromise.then((status) => {
-    tabId = status?.tab?.id ?? null;
-  });
-
-  const timer = window.setInterval(() => {
-    if (tabId === null) {
-      return;
-    }
-
+  // A fresh message wakes a restarted worker without relying on a surviving
+  // port. The worker polls independently when Chrome throttles page timers.
+  const timer = window.setInterval(async () => {
     try {
-      port.postMessage({ type: "tick", tabId });
+      const status = await chrome.runtime.sendMessage({ type: "heartbeat" });
+      if (status?.enabled !== false) return;
     } catch {
-      window.clearInterval(timer);
-      window.__agentTabBridgeKeepalive = false;
+      // Retry transient disconnects, but stop after an extension reload.
+      if (chrome.runtime?.id) return;
     }
-  }, 1000);
-
-  port.onDisconnect.addListener(() => {
     window.clearInterval(timer);
-    window.__agentTabBridgeKeepalive = false;
-  });
+    delete window.__agentTabBridgeKeepalive;
+  }, 5000);
+  window.__agentTabBridgeKeepalive = timer;
 })();
-

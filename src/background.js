@@ -5,7 +5,6 @@ const DEFAULT_CONFIG = {
 };
 
 const enabledTabs = new Map();
-let lastPollByTab = new Map();
 const navigationVersionByTab = new Map();
 let configPromise = null;
 
@@ -42,24 +41,39 @@ function loadConfig() {
   return configPromise;
 }
 
-chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== "agent-tab-bridge-keepalive") {
-    return;
+// Session storage survives worker suspension, but not a browser restart
+// or extension reload. Register listeners synchronously and await restoration
+// inside them so the first wake-up event sees the correct tab permissions.
+let pollTimer;
+const ready = restoreTabs();
+
+async function restoreTabs() {
+  const { enabledTabs: saved = [] } = await chrome.storage.session.get("enabledTabs");
+  if (saved.length) {
+    const open = new Set((await chrome.tabs.query({})).map((tab) => tab.id));
+    for (const [id, state] of saved) {
+      if (open.has(id)) enabledTabs.set(id, state);
+    }
+    await saveTabs();
+    await updateBadge();
   }
+  await refreshOverrideRules().catch(console.error);
+}
 
-  port.onMessage.addListener(async (message) => {
-    if (message?.type !== "tick" || typeof message.tabId !== "number") {
-      return;
-    }
-
-    if (!enabledTabs.has(message.tabId)) {
-      port.disconnect();
-      return;
-    }
-
-    await pollBridge(message.tabId);
-  });
-});
+async function saveTabs() {
+  await chrome.storage.session.set({ enabledTabs: [...enabledTabs] });
+  if (enabledTabs.size && !pollTimer) {
+    pollTimer = setInterval(() => {
+      for (const id of enabledTabs.keys()) {
+        // A stopped local server is temporary. Retry on the next tick.
+        pollBridge(id).catch(() => undefined);
+      }
+    }, 1000);
+  } else if (!enabledTabs.size && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+  }
+}
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handleRuntimeMessage(message, sender)
@@ -70,21 +84,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  if (!enabledTabs.delete(tabId)) {
-    return;
-  }
-
-  lastPollByTab.delete(tabId);
-  navigationVersionByTab.delete(tabId);
-  await updateBadge();
-  await refreshOverrideRules();
+  await ready;
+  const state = enabledTabs.get(tabId);
+  if (state) await disableTab(tabId, state.windowId);
 });
 
-// On service-worker startup, enabledTabs is empty, so clear any dynamic rules
-// left over from a previous life to avoid stale overrides.
-refreshOverrideRules().catch(() => undefined);
-
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  await ready;
   if (!changeInfo.status || !enabledTabs.has(tabId)) {
     return;
   }
@@ -117,6 +123,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 });
 
 async function handleRuntimeMessage(message, sender) {
+  await ready;
+  if (message?.type === "heartbeat") {
+    return { enabled: enabledTabs.has(sender.tab?.id) };
+  }
+
   if (message?.type === "getStatus") {
     const tab = sender?.tab?.id ? sender.tab : await getActiveTab();
     return getTabStatus(tab);
@@ -199,14 +210,15 @@ async function enableTab(tab) {
     files: ["src/keepalive.js"],
   });
   enabledTabs.set(tab.id, { windowId: tab.windowId, startedAt: Date.now() });
+  await saveTabs();
   await updateBadge();
   await refreshOverrideRules();
 }
 
 async function disableTab(tabId, windowId) {
   enabledTabs.delete(tabId);
-  lastPollByTab.delete(tabId);
   navigationVersionByTab.delete(tabId);
+  await saveTabs();
   await chrome.action.setBadgeText({ tabId, text: "" }).catch(() => undefined);
   await updateBadge();
   await refreshOverrideRules();
@@ -222,23 +234,16 @@ async function disableTab(tabId, windowId) {
 }
 
 async function pollBridge(tabId) {
-  const now = Date.now();
-  const lastPoll = lastPollByTab.get(tabId) ?? 0;
-
-  if (now - lastPoll < 750) {
-    return;
-  }
-
-  lastPollByTab.set(tabId, now);
-
+  const state = enabledTabs.get(tabId);
   const tab = await chrome.tabs.get(tabId);
   const settings = await getSettings();
+  if (enabledTabs.get(tabId) !== state) return;
   const body = {
     clientId: settings.clientId,
     tabId,
     url: tab.url ?? "",
     title: tab.title ?? "",
-    enabledAt: enabledTabs.get(tabId)?.startedAt,
+    enabledAt: state.startedAt,
   };
 
   const response = await fetch(`${trimSlash(settings.bridgeUrl)}/api/next`, {
@@ -253,7 +258,7 @@ async function pollBridge(tabId) {
 
   const payload = await response.json();
 
-  if (!payload.command) {
+  if (!payload.command || enabledTabs.get(tabId) !== state) {
     return;
   }
 

@@ -30,8 +30,8 @@ The system is a **polling relay**, not a socket connection. Three actors communi
 
 Command lifecycle: client/HTTP enqueues → background polls and dequeues (`takeCommandFor`) → executes in tab → posts result keyed by command `id` → client retrieves by `id`. The command `id` is the correlation key end to end.
 
-### Keepalive drives polling
-MV3 service workers die when idle, so polling can't run on a `setInterval` in the worker. Instead `src/keepalive.js` is injected into the enabled tab (via `executeScript`) and posts a `tick` message every 1s over a long-lived `runtime.connect` port named `agent-tab-bridge-keepalive`. Each tick wakes the worker, which calls `pollBridge` (throttled to once per 750ms per tab). This is why only an *open, enabled* tab can be bridged — close it and polling stops.
+### Polling and recovery
+The worker polls once per second while tabs are enabled, independently of page timers. Each enabled tab runs `src/keepalive.js`, which sends a fresh runtime message every five seconds to wake a suspended worker. On startup the worker restores only still-open tabs from `chrome.storage.session`. The browser clears that session on extension reload or browser restart. Disabling or closing the last tab stops polling.
 
 A full document load wipes the injected keepalive, so `chrome.tabs.onUpdated` re-injects it on `status === "complete"` to keep polling alive across reloads. (Same-document SPA navigations via `pushState` don't reload the document, so the keepalive survives them untouched.)
 
