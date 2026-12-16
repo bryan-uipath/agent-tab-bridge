@@ -9,6 +9,8 @@ It is designed for workflows where a user is already authenticated in their norm
 - Disabled by default.
 - Enablement is per active tab.
 - An enabled tab stays bridged across reloads and navigation until the user disables it, closes it, or Chrome refuses extension access to the destination.
+- The worker polls once per second even when background page timers are throttled. After worker suspension, a tab heartbeat wakes it and restores enabled tabs from session storage. Reloading the extension or restarting the browser requires opting in again.
+- Closing or disabling a tab normally removes it immediately. After an unexpected disconnect, the server lists it for up to 75 seconds, so a listed tab may temporarily be unreachable.
 - The extension requests access to all URLs so the explicit per-tab opt-in works on any page Chrome permits. The popup warns about this access before every enablement.
 - The bridge URL must be localhost: `http://127.0.0.1:<port>` or `http://localhost:<port>`.
 - The bridge serves CORS headers only to origins you list in `allowedOrigins` (empty by default), so arbitrary websites cannot queue commands.
